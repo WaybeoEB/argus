@@ -70,7 +70,14 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
   }, [page, search, stagingFilter, dlqFilter, sortField, sortDir])
 
   useEffect(() => { load() }, [load])
-  useEffect(() => { const id = setInterval(() => load(), 15000); return () => clearInterval(id) }, [load])
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (!loading) {
+        load()
+      }
+    }, 15000)
+    return () => clearInterval(id)
+  }, [load, loading])
   useEffect(() => {
     return () => {
       if (abortControllerRef.current) {
