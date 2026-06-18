@@ -56,9 +56,9 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
 
   const totalPages = Math.ceil(total / PAGE_SIZE)
 
-  const handleSearch = (v: string) => { setSearch(v); setPage(1); load(1, v, stagingFilter, dlqFilter, sortField, sortDir) }
-  const handleStagingFilter = (v: string) => { setStagingFilter(v); setPage(1); load(1, search, v, dlqFilter, sortField, sortDir) }
-  const handleDlqFilter = (v: string) => { setDlqFilter(v); setPage(1); load(1, search, stagingFilter, v, sortField, sortDir) }
+  const handleSearch = (v: string) => { setSearch(v); setPage(1); }
+  const handleStagingFilter = (v: string) => { setStagingFilter(v); setPage(1); }
+  const handleDlqFilter = (v: string) => { setDlqFilter(v); setPage(1); }
   const toggleSort = (field: 'name' | 'available' | 'inflight') => {
     let nextDir: 'asc' | 'desc' = 'asc'
     if (sortField === field) {
@@ -69,10 +69,9 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
     setSortField(field)
     setSortDir(nextDir)
     setPage(1)
-    load(1, search, stagingFilter, dlqFilter, field, nextDir)
   }
   const sortIndicator = (field: 'name' | 'available' | 'inflight') => sortField === field ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
-  const goPage = (p: number) => { setPage(p); load(p) }
+  const goPage = (p: number) => { setPage(p); }
 
   const totalMsgs = queues.reduce((s, q) => s + Number(q.attributes.ApproximateNumberOfMessages || 0), 0)
   const totalInFlight = queues.reduce((s, q) => s + Number(q.attributes.ApproximateNumberOfMessagesNotVisible || 0), 0)
@@ -87,12 +86,12 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
         <h2>📊 Dashboard</h2>
         <div className="dash-actions">
           {onCreateQueue && <button className="btn primary" onClick={onCreateQueue}>➕ Create Queue</button>}
-          <select className="dash-filter" value={stagingFilter} onChange={e => handleStagingFilter(e.target.value)}>
+          <select className="dash-filter" aria-label="Queue Type Filter" value={stagingFilter} onChange={e => handleStagingFilter(e.target.value)}>
             <option value="all">All Queues</option>
             <option value="staging">Staging Queues</option>
             <option value="non_staging">Non-Staging Queues</option>
           </select>
-          <select className="dash-filter" value={dlqFilter} onChange={e => handleDlqFilter(e.target.value)}>
+          <select className="dash-filter" aria-label="DLQ Status Filter" value={dlqFilter} onChange={e => handleDlqFilter(e.target.value)}>
             <option value="all">All DLQ Statuses</option>
             <option value="dlq">DLQ Queues Only</option>
             <option value="non_dlq">Non-DLQ Queues Only</option>
@@ -120,10 +119,22 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
       <table className="dash-table">
         <thead>
           <tr>
-            <th className="sortable" onClick={() => toggleSort('name')} style={{ cursor: 'pointer', userSelect: 'none' }}>Queue{sortIndicator('name')}</th>
+            <th className="sortable" aria-sort={sortField === 'name' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+              <button type="button" className="sort-btn" onClick={() => toggleSort('name')}>
+                Queue{sortIndicator('name')}
+              </button>
+            </th>
             <th>Type</th>
-            <th className="sortable num" onClick={() => toggleSort('available')} style={{ cursor: 'pointer', userSelect: 'none' }}>Available{sortIndicator('available')}</th>
-            <th className="sortable num" onClick={() => toggleSort('inflight')} style={{ cursor: 'pointer', userSelect: 'none' }}>In Flight{sortIndicator('inflight')}</th>
+            <th className="sortable num" aria-sort={sortField === 'available' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+              <button type="button" className="sort-btn" onClick={() => toggleSort('available')}>
+                Available{sortIndicator('available')}
+              </button>
+            </th>
+            <th className="sortable num" aria-sort={sortField === 'inflight' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+              <button type="button" className="sort-btn" onClick={() => toggleSort('inflight')}>
+                In Flight{sortIndicator('inflight')}
+              </button>
+            </th>
             <th className="num">Delayed</th>
             <th>DLQ Target</th>
             <th className="num">Retention</th>

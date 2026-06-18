@@ -38,3 +38,15 @@ td.highlight-red { color: #cc3333; font-weight: 700; }
 
 .link-btn { background: none; border: none; color: #0066cc; cursor: pointer; font-size: 13px; padding: 0; text-decoration: underline; font-family: monospace; }
 .link-btn:hover { color: #004499; }
+
+.sort-btn {
+  background: none;
+  border: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  user-select: none;
+}
