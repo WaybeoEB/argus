@@ -168,6 +168,50 @@ echo ""
 echo "--- Pagination & Search ---"
 t "Response has pagination"    "curl -sf '$API/queues?page=1&pageSize=2' | python3 -c \"import sys,json;d=json.load(sys.stdin);assert 'total' in d and 'queues' in d and len(d['queues'])<=2\""
 t "Search filters by name"    "curl -sf '$API/queues?search=t-std' | python3 -c \"import sys,json;d=json.load(sys.stdin);assert all('t-std' in q['name'] for q in d['queues'])\""
+# Setup staging filter queues
+curl -sf -X POST $API/queues -H 'Content-Type: application/json' -d '{"name":"t-stg-test"}' > /dev/null
+curl -sf -X POST $API/queues -H 'Content-Type: application/json' -d '{"name":"t-prod-test"}' > /dev/null
+curl -sf -X POST $API/queues -H 'Content-Type: application/json' -d '{"name":"t-guest-test"}' > /dev/null
+
+t "Staging filter = staging" "curl -sf '$API/queues?stagingFilter=staging' | python3 -c \"import sys,json;names=[q['name'] for q in json.load(sys.stdin)['queues']];assert 't-stg-test' in names and 't-prod-test' not in names and 't-guest-test' not in names\""
+t "Staging filter = non_staging" "curl -sf '$API/queues?stagingFilter=non_staging' | python3 -c \"import sys,json;names=[q['name'] for q in json.load(sys.stdin)['queues']];assert 't-prod-test' in names and 't-guest-test' in names and 't-stg-test' not in names\""
+t "Staging filter = all" "curl -sf '$API/queues?stagingFilter=all' | python3 -c \"import sys,json;names=[q['name'] for q in json.load(sys.stdin)['queues']];assert 't-stg-test' in names and 't-prod-test' in names and 't-guest-test' in names\""
+
+# Teardown staging filter queues
+curl -s -X DELETE "$API/queues/t-stg-test" > /dev/null 2>&1 || true
+curl -s -X DELETE "$API/queues/t-prod-test" > /dev/null 2>&1 || true
+curl -s -X DELETE "$API/queues/t-guest-test" > /dev/null 2>&1 || true
+
+# Setup DLQ filter queues
+curl -sf -X POST $API/queues -H 'Content-Type: application/json' -d '{"name":"t-dlq-test"}' > /dev/null
+curl -sf -X POST $API/queues -H 'Content-Type: application/json' -d '{"name":"t-regular-test"}' > /dev/null
+curl -sf -X POST $API/queues -H 'Content-Type: application/json' -d '{"name":"t-sendlq"}' > /dev/null
+
+t "DLQ filter = dlq" "curl -sf '$API/queues?dlqFilter=dlq' | python3 -c \"import sys,json;names=[q['name'] for q in json.load(sys.stdin)['queues']];assert 't-dlq-test' in names and 't-regular-test' not in names and 't-sendlq' not in names\""
+t "DLQ filter = non_dlq" "curl -sf '$API/queues?dlqFilter=non_dlq' | python3 -c \"import sys,json;names=[q['name'] for q in json.load(sys.stdin)['queues']];assert 't-regular-test' in names and 't-sendlq' in names and 't-dlq-test' not in names\""
+t "DLQ filter = all" "curl -sf '$API/queues?dlqFilter=all' | python3 -c \"import sys,json;names=[q['name'] for q in json.load(sys.stdin)['queues']];assert 't-dlq-test' in names and 't-regular-test' in names and 't-sendlq' in names\""
+
+# Teardown DLQ filter queues
+curl -s -X DELETE "$API/queues/t-dlq-test" > /dev/null 2>&1 || true
+curl -s -X DELETE "$API/queues/t-regular-test" > /dev/null 2>&1 || true
+curl -s -X DELETE "$API/queues/t-sendlq" > /dev/null 2>&1 || true
+
+t "Sort by available = asc" "curl -sf -X POST $API/queues -H 'Content-Type: application/json' -d '{\"name\":\"t-sort-a\"}' > /dev/null; curl -sf -X POST $API/queues -H 'Content-Type: application/json' -d '{\"name\":\"t-sort-b\"}' > /dev/null; curl -sf -X POST $API/queues/t-sort-a/messages -H 'Content-Type: application/json' -d '{\"messageBody\":\"m1\"}' > /dev/null; curl -sf -X POST $API/queues/t-sort-b/messages -H 'Content-Type: application/json' -d '{\"messageBody\":\"m1\"}' > /dev/null; curl -sf -X POST $API/queues/t-sort-b/messages -H 'Content-Type: application/json' -d '{\"messageBody\":\"m2\"}' > /dev/null; python3 -c 'import sys,json,time,urllib.request; url = \"'\"$API\"'/queues?sortField=available&sortDir=asc\"; success = False; errors = [];
+for i in range(30):
+    try:
+        with urllib.request.urlopen(url) as r:
+            data = json.loads(r.read().decode())
+            names = [q[\"name\"] for q in data[\"queues\"] if q[\"name\"] in (\"t-sort-a\",\"t-sort-b\")]
+            if names == [\"t-sort-a\", \"t-sort-b\"]: success = True; break
+            errors.append(names)
+    except Exception as e: errors.append(str(e))
+    time.sleep(0.5)
+if not success: print(\"Failed sorting: expected [\\\"t-sort-a\\\", \\\"t-sort-b\\\"], history:\", errors); sys.exit(1)'"
+t "Sort by available = desc" "curl -sf '$API/queues?sortField=available&sortDir=desc' | python3 -c \"import sys,json;names=[q['name'] for q in json.load(sys.stdin)['queues'] if q['name'] in ('t-sort-a','t-sort-b')];assert names == ['t-sort-b', 't-sort-a'], f'expected [\\\"t-sort-b\\\", \\\"t-sort-a\\\"], got {names}'\""
+t "Sort by name = desc" "curl -sf '$API/queues?sortField=name&sortDir=desc' | python3 -c \"import sys,json;names=[q['name'] for q in json.load(sys.stdin)['queues'] if q['name'] in ('t-sort-a','t-sort-b')];assert names == ['t-sort-b', 't-sort-a'], f'expected [\\\"t-sort-b\\\", \\\"t-sort-a\\\"], got {names}'\""
+t "Sort cap degradation (mocked)" "PYTHONPATH=backend python3 -c \"import sys; from unittest.mock import MagicMock; sys.modules['boto3'] = MagicMock(); import app; app.config.max_sort_queues = 2; app.config.max_concurrent_attr_requests = 2; mock_client = MagicMock(); app.get_sqs_client = lambda: mock_client; mock_client.get_queue_attributes.return_value = {'Attributes': {'ApproximateNumberOfMessages': '5'}}; mock_client.list_queues.return_value = {'QueueUrls': ['url1', 'url2']}; res = app.lambda_handler({'httpMethod': 'GET', 'path': '/queues', 'queryStringParameters': {'sortField': 'available', 'sortDir': 'asc'}}, None); assert res['statusCode'] == 200; assert mock_client.get_queue_attributes.call_count == 2; mock_client.reset_mock(); mock_client.list_queues.return_value = {'QueueUrls': ['url1', 'url2', 'url3']}; res = app.lambda_handler({'httpMethod': 'GET', 'path': '/queues', 'queryStringParameters': {'sortField': 'available', 'sortDir': 'asc', 'page': '2', 'pageSize': '3'}}, None); assert res['statusCode'] == 200; assert mock_client.get_queue_attributes.call_count == 0\""
+curl -s -X DELETE "$API/queues/t-sort-a" > /dev/null 2>&1 || true
+curl -s -X DELETE "$API/queues/t-sort-b" > /dev/null 2>&1 || true
 
 echo ""
 echo "--- Peek Message Pagination ---"
@@ -218,7 +262,7 @@ fi
 
 echo ""
 echo "--- Cleanup ---"
-for q in t-std t-fifo.fifo t-dlq t-src t-target t-peek t-peek-fifo.fifo t-attrs t-del; do
+for q in t-std t-fifo.fifo t-dlq t-src t-target t-peek t-peek-fifo.fifo t-attrs t-del t-stg-test t-prod-test t-guest-test t-dlq-test t-regular-test t-sendlq t-sort-a t-sort-b; do
   curl -s -X DELETE "$API/queues/$q" > /dev/null 2>&1 || true
 done
 echo "  🧹 Test queues cleaned up"

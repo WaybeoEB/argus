@@ -1,4 +1,5 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
@@ -63,6 +64,20 @@ class Config:
             logger.warning("Invalid SQS_MOVE_MAX_ATTEMPTS, falling back to 5")
             self.sqs_move_max_attempts = 5
 
+        try:
+            max_sort = int(os.environ.get('MAX_SORT_QUEUES', '100'))
+            self.max_sort_queues = max(1, max_sort)
+        except (ValueError, TypeError):
+            logger.warning("Invalid MAX_SORT_QUEUES, falling back to 100")
+            self.max_sort_queues = 100
+
+        try:
+            max_workers = int(os.environ.get('MAX_CONCURRENT_ATTR_REQUESTS', '10'))
+            self.max_concurrent_attr_requests = max(1, min(20, max_workers))
+        except (ValueError, TypeError):
+            logger.warning("Invalid MAX_CONCURRENT_ATTR_REQUESTS, falling back to 10")
+            self.max_concurrent_attr_requests = 10
+
 config = Config()
 
 def get_sqs_client():
@@ -78,6 +93,14 @@ def _is_dlq_of(source_queue, target_arn):
         return json.loads(rp).get('deadLetterTargetArn') == target_arn
     except Exception:
         return False
+
+def is_staging_queue(name):
+    tokens = re.split(r'[-_.]', name.lower())
+    return 'stg' in tokens or 'staging' in tokens
+
+def is_dlq_queue(name):
+    tokens = re.split(r'[-_.]', name.lower())
+    return 'dlq' in tokens
 
 def cors_response(status, body=None):
     return {
@@ -116,30 +139,88 @@ def lambda_handler(event, context):
             if search:
                 all_names = [q for q in all_names if search in q['name'].lower()]
 
-            total = len(all_names)
+            # Filter by staging status
+            staging_filter = (params.get('stagingFilter') or 'all').lower()
+            if staging_filter == 'staging':
+                all_names = [q for q in all_names if is_staging_queue(q['name'])]
+            elif staging_filter == 'non_staging':
+                all_names = [q for q in all_names if not is_staging_queue(q['name'])]
 
-            # Paginate
-            start = (page - 1) * page_size
-            page_items = all_names[start:start + page_size]
+            # Filter by DLQ status
+            dlq_filter = (params.get('dlqFilter') or 'all').lower()
+            if dlq_filter == 'dlq':
+                all_names = [q for q in all_names if is_dlq_queue(q['name'])]
+            elif dlq_filter == 'non_dlq':
+                all_names = [q for q in all_names if not is_dlq_queue(q['name'])]
 
-            # Fetch attributes only for the current page
+            # Sort the queues
+            sort_field = params.get('sortField', 'name').lower()
+            sort_dir = params.get('sortDir', 'asc').lower()
+
             attrs_to_get = [
                 'ApproximateNumberOfMessages', 'ApproximateNumberOfMessagesNotVisible',
                 'ApproximateNumberOfMessagesDelayed', 'QueueArn', 'VisibilityTimeout',
                 'MessageRetentionPeriod', 'RedrivePolicy', 'FifoQueue',
                 'ContentBasedDeduplication', 'CreatedTimestamp', 'LastModifiedTimestamp',
             ]
+
+            if sort_field in ('available', 'inflight'):
+                if len(all_names) > config.max_sort_queues:
+                    logger.warning(
+                        "Queue count %d exceeds MAX_SORT_QUEUES (%d). Gracefully bypassing metric-based sort to prevent timeouts.",
+                        len(all_names), config.max_sort_queues
+                    )
+                    all_names.sort(
+                        key=lambda q: q['name'].lower(),
+                        reverse=(sort_dir == 'desc')
+                    )
+                else:
+                    def _fetch_queue_attrs(q):
+                        try:
+                            q['attributes'] = sqs.get_queue_attributes(QueueUrl=q['url'], AttributeNames=attrs_to_get).get('Attributes', {})
+                        except Exception as e:
+                            logger.warning("Failed to get attributes for sorting queue %s: %s", q['url'], e)
+                            q['attributes'] = {}
+
+                    with ThreadPoolExecutor(max_workers=config.max_concurrent_attr_requests) as executor:
+                        list(executor.map(_fetch_queue_attrs, all_names))
+
+                    if sort_field == 'available':
+                        all_names.sort(
+                            key=lambda q: int(q['attributes'].get('ApproximateNumberOfMessages') or 0),
+                            reverse=(sort_dir == 'desc')
+                        )
+                    elif sort_field == 'inflight':
+                        all_names.sort(
+                            key=lambda q: int(q['attributes'].get('ApproximateNumberOfMessagesNotVisible') or 0),
+                            reverse=(sort_dir == 'desc')
+                        )
+            elif sort_field == 'name':
+                all_names.sort(
+                    key=lambda q: q['name'].lower(),
+                    reverse=(sort_dir == 'desc')
+                )
+
+            total = len(all_names)
+
+            # Paginate
+            start = (page - 1) * page_size
+            page_items = all_names[start:start + page_size]
+
             queues = []
             for q in page_items:
-                try:
-                    attr = sqs.get_queue_attributes(QueueUrl=q['url'], AttributeNames=attrs_to_get).get('Attributes', {})
-                except Exception as e:
-                    logger.warning(
-                        "Failed to get queue attributes for %s (attrs=%s): %s",
-                        q['url'], attrs_to_get, e, exc_info=True,
-                    )
-                    attr = {}
-                queues.append({'name': q['name'], 'url': q['url'], 'attributes': attr})
+                if 'attributes' in q:
+                    queues.append(q)
+                else:
+                    try:
+                        attr = sqs.get_queue_attributes(QueueUrl=q['url'], AttributeNames=attrs_to_get).get('Attributes', {})
+                    except Exception as e:
+                        logger.warning(
+                            "Failed to get queue attributes for %s (attrs=%s): %s",
+                            q['url'], attrs_to_get, e, exc_info=True,
+                        )
+                        attr = {}
+                    queues.append({'name': q['name'], 'url': q['url'], 'attributes': attr})
 
             # Enrich DLQ relationships within the page
             arn_to_name = {q['attributes'].get('QueueArn', ''): q['name'] for q in queues}
