@@ -17,6 +17,10 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
+  const [stagingFilter, setStagingFilter] = useState('all')
+  const [dlqFilter, setDlqFilter] = useState('all')
+  const [sortField, setSortField] = useState<'name' | 'available' | 'inflight'>('name')
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [dlqLoading, setDlqLoading] = useState<Record<string, boolean>>({})
@@ -38,21 +42,36 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
     }
   }
 
-  const load = useCallback(async (p = page, s = search) => {
+  const load = useCallback(async (p = page, s = search, sf = stagingFilter, df = dlqFilter, sortF = sortField, sortD = sortDir) => {
     setLoading(true)
     try {
-      const data = await api.listQueues(p, PAGE_SIZE, s)
+      const data = await api.listQueues(p, PAGE_SIZE, s, sf, df, sortF, sortD)
       setQueues(data.queues); setTotal(data.total); setError('')
     } catch (e: any) { setError(e.message) }
     finally { setLoading(false) }
-  }, [page, search])
+  }, [page, search, stagingFilter, dlqFilter, sortField, sortDir])
 
   useEffect(() => { load() }, [load])
   useEffect(() => { const id = setInterval(() => load(), 15000); return () => clearInterval(id) }, [load])
 
   const totalPages = Math.ceil(total / PAGE_SIZE)
 
-  const handleSearch = (v: string) => { setSearch(v); setPage(1); load(1, v) }
+  const handleSearch = (v: string) => { setSearch(v); setPage(1); load(1, v, stagingFilter, dlqFilter, sortField, sortDir) }
+  const handleStagingFilter = (v: string) => { setStagingFilter(v); setPage(1); load(1, search, v, dlqFilter, sortField, sortDir) }
+  const handleDlqFilter = (v: string) => { setDlqFilter(v); setPage(1); load(1, search, stagingFilter, v, sortField, sortDir) }
+  const toggleSort = (field: 'name' | 'available' | 'inflight') => {
+    let nextDir: 'asc' | 'desc' = 'asc'
+    if (sortField === field) {
+      nextDir = sortDir === 'asc' ? 'desc' : 'asc'
+    } else {
+      nextDir = field === 'name' ? 'asc' : 'desc'
+    }
+    setSortField(field)
+    setSortDir(nextDir)
+    setPage(1)
+    load(1, search, stagingFilter, dlqFilter, field, nextDir)
+  }
+  const sortIndicator = (field: 'name' | 'available' | 'inflight') => sortField === field ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
   const goPage = (p: number) => { setPage(p); load(p) }
 
   const totalMsgs = queues.reduce((s, q) => s + Number(q.attributes.ApproximateNumberOfMessages || 0), 0)
@@ -68,6 +87,16 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
         <h2>📊 Dashboard</h2>
         <div className="dash-actions">
           {onCreateQueue && <button className="btn primary" onClick={onCreateQueue}>➕ Create Queue</button>}
+          <select className="dash-filter" value={stagingFilter} onChange={e => handleStagingFilter(e.target.value)}>
+            <option value="all">All Queues</option>
+            <option value="staging">Staging Queues</option>
+            <option value="non_staging">Non-Staging Queues</option>
+          </select>
+          <select className="dash-filter" value={dlqFilter} onChange={e => handleDlqFilter(e.target.value)}>
+            <option value="all">All DLQ Statuses</option>
+            <option value="dlq">DLQ Queues Only</option>
+            <option value="non_dlq">Non-DLQ Queues Only</option>
+          </select>
           <input className="dash-search" value={search} onChange={e => handleSearch(e.target.value)}
             placeholder="🔍 Search queues..." />
           <button className="btn" onClick={() => load()} disabled={loading}>{loading ? '...' : '↻ Refresh'}</button>
@@ -91,10 +120,10 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
       <table className="dash-table">
         <thead>
           <tr>
-            <th>Queue</th>
+            <th className="sortable" onClick={() => toggleSort('name')} style={{ cursor: 'pointer', userSelect: 'none' }}>Queue{sortIndicator('name')}</th>
             <th>Type</th>
-            <th>Available</th>
-            <th>In Flight</th>
+            <th className="sortable" onClick={() => toggleSort('available')} style={{ cursor: 'pointer', userSelect: 'none' }}>Available{sortIndicator('available')}</th>
+            <th className="sortable" onClick={() => toggleSort('inflight')} style={{ cursor: 'pointer', userSelect: 'none' }}>In Flight{sortIndicator('inflight')}</th>
             <th>Delayed</th>
             <th>DLQ Target</th>
             <th>Retention</th>

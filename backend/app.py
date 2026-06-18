@@ -116,30 +116,75 @@ def lambda_handler(event, context):
             if search:
                 all_names = [q for q in all_names if search in q['name'].lower()]
 
-            total = len(all_names)
+            # Filter by staging status
+            staging_filter = (params.get('stagingFilter') or 'all').lower()
+            if staging_filter == 'staging':
+                all_names = [q for q in all_names if 'stg' in q['name'].lower() or 'staging' in q['name'].lower()]
+            elif staging_filter == 'non_staging':
+                all_names = [q for q in all_names if 'stg' not in q['name'].lower() and 'staging' not in q['name'].lower()]
 
-            # Paginate
-            start = (page - 1) * page_size
-            page_items = all_names[start:start + page_size]
+            # Filter by DLQ status
+            dlq_filter = (params.get('dlqFilter') or 'all').lower()
+            if dlq_filter == 'dlq':
+                all_names = [q for q in all_names if 'dlq' in q['name'].lower()]
+            elif dlq_filter == 'non_dlq':
+                all_names = [q for q in all_names if 'dlq' not in q['name'].lower()]
 
-            # Fetch attributes only for the current page
+            # Sort the queues
+            sort_field = params.get('sortField', 'name').lower()
+            sort_dir = params.get('sortDir', 'asc').lower()
+
             attrs_to_get = [
                 'ApproximateNumberOfMessages', 'ApproximateNumberOfMessagesNotVisible',
                 'ApproximateNumberOfMessagesDelayed', 'QueueArn', 'VisibilityTimeout',
                 'MessageRetentionPeriod', 'RedrivePolicy', 'FifoQueue',
                 'ContentBasedDeduplication', 'CreatedTimestamp', 'LastModifiedTimestamp',
             ]
+
+            if sort_field in ('available', 'inflight'):
+                for q in all_names:
+                    try:
+                        q['attributes'] = sqs.get_queue_attributes(QueueUrl=q['url'], AttributeNames=attrs_to_get).get('Attributes', {})
+                    except Exception as e:
+                        logger.warning("Failed to get attributes for sorting queue %s: %s", q['url'], e)
+                        q['attributes'] = {}
+
+                if sort_field == 'available':
+                    all_names.sort(
+                        key=lambda q: int(q['attributes'].get('ApproximateNumberOfMessages') or 0),
+                        reverse=(sort_dir == 'desc')
+                    )
+                elif sort_field == 'inflight':
+                    all_names.sort(
+                        key=lambda q: int(q['attributes'].get('ApproximateNumberOfMessagesNotVisible') or 0),
+                        reverse=(sort_dir == 'desc')
+                    )
+            elif sort_field == 'name':
+                all_names.sort(
+                    key=lambda q: q['name'].lower(),
+                    reverse=(sort_dir == 'desc')
+                )
+
+            total = len(all_names)
+
+            # Paginate
+            start = (page - 1) * page_size
+            page_items = all_names[start:start + page_size]
+
             queues = []
             for q in page_items:
-                try:
-                    attr = sqs.get_queue_attributes(QueueUrl=q['url'], AttributeNames=attrs_to_get).get('Attributes', {})
-                except Exception as e:
-                    logger.warning(
-                        "Failed to get queue attributes for %s (attrs=%s): %s",
-                        q['url'], attrs_to_get, e, exc_info=True,
-                    )
-                    attr = {}
-                queues.append({'name': q['name'], 'url': q['url'], 'attributes': attr})
+                if 'attributes' in q:
+                    queues.append(q)
+                else:
+                    try:
+                        attr = sqs.get_queue_attributes(QueueUrl=q['url'], AttributeNames=attrs_to_get).get('Attributes', {})
+                    except Exception as e:
+                        logger.warning(
+                            "Failed to get queue attributes for %s (attrs=%s): %s",
+                            q['url'], attrs_to_get, e, exc_info=True,
+                        )
+                        attr = {}
+                    queues.append({'name': q['name'], 'url': q['url'], 'attributes': attr})
 
             # Enrich DLQ relationships within the page
             arn_to_name = {q['attributes'].get('QueueArn', ''): q['name'] for q in queues}

@@ -19,8 +19,8 @@ async function request(path: string, opts?: RequestInit) {
 }
 
 export const api = {
-  listQueues: (page = 1, pageSize = 20, search = '') =>
-    request(`/queues?page=${page}&pageSize=${pageSize}${search ? `&search=${encodeURIComponent(search)}` : ''}`),
+  listQueues: (page = 1, pageSize = 20, search = '', stagingFilter = 'all', dlqFilter = 'all', sortField = 'name', sortDir = 'asc') =>
+    request(`/queues?page=${page}&pageSize=${pageSize}${search ? `&search=${encodeURIComponent(search)}` : ''}${stagingFilter !== 'all' ? `&stagingFilter=${encodeURIComponent(stagingFilter)}` : ''}${dlqFilter !== 'all' ? `&dlqFilter=${encodeURIComponent(dlqFilter)}` : ''}${sortField !== 'name' ? `&sortField=${encodeURIComponent(sortField)}` : ''}${sortDir !== 'asc' ? `&sortDir=${encodeURIComponent(sortDir)}` : ''}`),
   createQueue: (name: string, attributes?: Record<string, string>) =>
     request('/queues', { method: 'POST', body: JSON.stringify({ name, attributes }) }),
   deleteQueue: (name: string) => request(`/queues/${name}`, { method: 'DELETE' }),
