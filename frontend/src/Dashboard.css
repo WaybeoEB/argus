@@ -23,7 +23,8 @@
 .dash-table th, .dash-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e0e0e0; }
 .dash-table thead th { background: #f8f9fa; font-weight: 600; font-size: 12px; text-transform: uppercase; color: #555; }
 .dash-table tbody tr:hover { background: #f0f7ff; }
-.dash-table .num { text-align: right; font-family: monospace; }
+.dash-table .num { text-align: center; font-family: monospace; }
+.dash-table th.num { text-align: center; font-family: inherit; }
 .dash-table .dlq-row { background: #fff5f5; }
 
 td.highlight-blue { color: #0066cc; font-weight: 600; }

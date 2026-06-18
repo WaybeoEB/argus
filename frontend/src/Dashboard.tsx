@@ -122,12 +122,12 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
           <tr>
             <th className="sortable" onClick={() => toggleSort('name')} style={{ cursor: 'pointer', userSelect: 'none' }}>Queue{sortIndicator('name')}</th>
             <th>Type</th>
-            <th className="sortable" onClick={() => toggleSort('available')} style={{ cursor: 'pointer', userSelect: 'none' }}>Available{sortIndicator('available')}</th>
-            <th className="sortable" onClick={() => toggleSort('inflight')} style={{ cursor: 'pointer', userSelect: 'none' }}>In Flight{sortIndicator('inflight')}</th>
-            <th>Delayed</th>
+            <th className="sortable num" onClick={() => toggleSort('available')} style={{ cursor: 'pointer', userSelect: 'none' }}>Available{sortIndicator('available')}</th>
+            <th className="sortable num" onClick={() => toggleSort('inflight')} style={{ cursor: 'pointer', userSelect: 'none' }}>In Flight{sortIndicator('inflight')}</th>
+            <th className="num">Delayed</th>
             <th>DLQ Target</th>
-            <th>Retention</th>
-            <th>Visibility</th>
+            <th className="num">Retention</th>
+            <th className="num">Visibility</th>
           </tr>
         </thead>
         <tbody>
@@ -171,7 +171,7 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
         <>
           <h3>⚠️ Dead Letter Queues</h3>
           <table className="dash-table">
-            <thead><tr><th>DLQ</th><th>Messages</th><th>Source Queues</th></tr></thead>
+            <thead><tr><th>DLQ</th><th className="num">Messages</th><th>Source Queues</th></tr></thead>
             <tbody>
               {dlqs.map(dlq => {
                 const sources = queues.filter(q => q.dlqName === dlq.name).map(q => q.name)
