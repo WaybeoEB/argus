@@ -79,6 +79,14 @@ def _is_dlq_of(source_queue, target_arn):
     except Exception:
         return False
 
+def is_staging_queue(name):
+    tokens = re.split(r'[-_.]', name.lower())
+    return 'stg' in tokens or 'staging' in tokens
+
+def is_dlq_queue(name):
+    tokens = re.split(r'[-_.]', name.lower())
+    return 'dlq' in tokens
+
 def cors_response(status, body=None):
     return {
         'statusCode': status,
@@ -119,16 +127,16 @@ def lambda_handler(event, context):
             # Filter by staging status
             staging_filter = (params.get('stagingFilter') or 'all').lower()
             if staging_filter == 'staging':
-                all_names = [q for q in all_names if 'stg' in q['name'].lower() or 'staging' in q['name'].lower()]
+                all_names = [q for q in all_names if is_staging_queue(q['name'])]
             elif staging_filter == 'non_staging':
-                all_names = [q for q in all_names if 'stg' not in q['name'].lower() and 'staging' not in q['name'].lower()]
+                all_names = [q for q in all_names if not is_staging_queue(q['name'])]
 
             # Filter by DLQ status
             dlq_filter = (params.get('dlqFilter') or 'all').lower()
             if dlq_filter == 'dlq':
-                all_names = [q for q in all_names if 'dlq' in q['name'].lower()]
+                all_names = [q for q in all_names if is_dlq_queue(q['name'])]
             elif dlq_filter == 'non_dlq':
-                all_names = [q for q in all_names if 'dlq' not in q['name'].lower()]
+                all_names = [q for q in all_names if not is_dlq_queue(q['name'])]
 
             # Sort the queues
             sort_field = params.get('sortField', 'name').lower()
