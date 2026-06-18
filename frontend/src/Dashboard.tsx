@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react'
+import {useCallback, useEffect, useRef, useState} from 'react'
 import {api} from './api'
 import './Dashboard.css'
 
@@ -42,17 +42,42 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
     }
   }
 
+  const abortControllerRef = useRef<AbortController | null>(null)
+
   const load = useCallback(async (p = page, s = search, sf = stagingFilter, df = dlqFilter, sortF = sortField, sortD = sortDir) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+    }
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+
     setLoading(true)
     try {
-      const data = await api.listQueues(p, PAGE_SIZE, s, sf, df, sortF, sortD)
-      setQueues(data.queues); setTotal(data.total); setError('')
-    } catch (e: any) { setError(e.message) }
-    finally { setLoading(false) }
+      const data = await api.listQueues(p, PAGE_SIZE, s, sf, df, sortF, sortD, controller.signal)
+      if (abortControllerRef.current === controller) {
+        setQueues(data.queues); setTotal(data.total); setError('')
+      }
+    } catch (e: any) {
+      if (e.name === 'AbortError' || e.message === 'canceled') return
+      if (abortControllerRef.current === controller) {
+        setError(e.message)
+      }
+    } finally {
+      if (abortControllerRef.current === controller) {
+        setLoading(false)
+      }
+    }
   }, [page, search, stagingFilter, dlqFilter, sortField, sortDir])
 
   useEffect(() => { load() }, [load])
   useEffect(() => { const id = setInterval(() => load(), 15000); return () => clearInterval(id) }, [load])
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort()
+      }
+    }
+  }, [])
 
   const totalPages = Math.ceil(total / PAGE_SIZE)
 

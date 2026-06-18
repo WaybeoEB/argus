@@ -50,3 +50,12 @@ td.highlight-red { color: #cc3333; font-weight: 700; }
   align-items: center;
   user-select: none;
 }
+.sort-btn:hover {
+  text-decoration: underline;
+  opacity: 0.8;
+}
+.sort-btn:focus-visible {
+  outline: 2px solid #0066cc;
+  outline-offset: 2px;
+  border-radius: 2px;
+}

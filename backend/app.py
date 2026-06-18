@@ -73,7 +73,7 @@ class Config:
 
         try:
             max_workers = int(os.environ.get('MAX_CONCURRENT_ATTR_REQUESTS', '10'))
-            self.max_concurrent_attr_requests = max(1, max_workers)
+            self.max_concurrent_attr_requests = max(1, min(20, max_workers))
         except (ValueError, TypeError):
             logger.warning("Invalid MAX_CONCURRENT_ATTR_REQUESTS, falling back to 10")
             self.max_concurrent_attr_requests = 10
@@ -169,6 +169,10 @@ def lambda_handler(event, context):
                     logger.warning(
                         "Queue count %d exceeds MAX_SORT_QUEUES (%d). Gracefully bypassing metric-based sort to prevent timeouts.",
                         len(all_names), config.max_sort_queues
+                    )
+                    all_names.sort(
+                        key=lambda q: q['name'].lower(),
+                        reverse=(sort_dir == 'desc')
                     )
                 else:
                     def _fetch_queue_attrs(q):
