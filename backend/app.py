@@ -1,4 +1,5 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
@@ -62,6 +63,20 @@ class Config:
         except (ValueError, TypeError):
             logger.warning("Invalid SQS_MOVE_MAX_ATTEMPTS, falling back to 5")
             self.sqs_move_max_attempts = 5
+
+        try:
+            max_sort = int(os.environ.get('MAX_SORT_QUEUES', '100'))
+            self.max_sort_queues = max(1, max_sort)
+        except (ValueError, TypeError):
+            logger.warning("Invalid MAX_SORT_QUEUES, falling back to 100")
+            self.max_sort_queues = 100
+
+        try:
+            max_workers = int(os.environ.get('MAX_CONCURRENT_ATTR_REQUESTS', '10'))
+            self.max_concurrent_attr_requests = max(1, max_workers)
+        except (ValueError, TypeError):
+            logger.warning("Invalid MAX_CONCURRENT_ATTR_REQUESTS, falling back to 10")
+            self.max_concurrent_attr_requests = 10
 
 config = Config()
 
@@ -150,23 +165,32 @@ def lambda_handler(event, context):
             ]
 
             if sort_field in ('available', 'inflight'):
-                for q in all_names:
-                    try:
-                        q['attributes'] = sqs.get_queue_attributes(QueueUrl=q['url'], AttributeNames=attrs_to_get).get('Attributes', {})
-                    except Exception as e:
-                        logger.warning("Failed to get attributes for sorting queue %s: %s", q['url'], e)
-                        q['attributes'] = {}
+                if len(all_names) > config.max_sort_queues:
+                    logger.warning(
+                        "Queue count %d exceeds MAX_SORT_QUEUES (%d). Gracefully bypassing metric-based sort to prevent timeouts.",
+                        len(all_names), config.max_sort_queues
+                    )
+                else:
+                    def _fetch_queue_attrs(q):
+                        try:
+                            q['attributes'] = sqs.get_queue_attributes(QueueUrl=q['url'], AttributeNames=attrs_to_get).get('Attributes', {})
+                        except Exception as e:
+                            logger.warning("Failed to get attributes for sorting queue %s: %s", q['url'], e)
+                            q['attributes'] = {}
 
-                if sort_field == 'available':
-                    all_names.sort(
-                        key=lambda q: int(q['attributes'].get('ApproximateNumberOfMessages') or 0),
-                        reverse=(sort_dir == 'desc')
-                    )
-                elif sort_field == 'inflight':
-                    all_names.sort(
-                        key=lambda q: int(q['attributes'].get('ApproximateNumberOfMessagesNotVisible') or 0),
-                        reverse=(sort_dir == 'desc')
-                    )
+                    with ThreadPoolExecutor(max_workers=config.max_concurrent_attr_requests) as executor:
+                        list(executor.map(_fetch_queue_attrs, all_names))
+
+                    if sort_field == 'available':
+                        all_names.sort(
+                            key=lambda q: int(q['attributes'].get('ApproximateNumberOfMessages') or 0),
+                            reverse=(sort_dir == 'desc')
+                        )
+                    elif sort_field == 'inflight':
+                        all_names.sort(
+                            key=lambda q: int(q['attributes'].get('ApproximateNumberOfMessagesNotVisible') or 0),
+                            reverse=(sort_dir == 'desc')
+                        )
             elif sort_field == 'name':
                 all_names.sort(
                     key=lambda q: q['name'].lower(),
