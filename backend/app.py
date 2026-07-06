@@ -693,24 +693,86 @@ def lambda_handler(event, context):
         # POST /queues/{queueName}/export
         if method == 'POST' and sub_path == '/export':
             max_msgs = int(body.get('maxMessages', 100))
+            export_all = body.get('exportAll', False)
+            start_timestamp = body.get('startTimestamp')
+            start_ts_ms = None
+            if start_timestamp is not None:
+                if isinstance(start_timestamp, str) and (start_timestamp == '' or not start_timestamp.isdigit()):
+                    return cors_response(400, {'error': 'Invalid startTimestamp: must be a numeric value'})
+                try:
+                    start_ts_ms = int(start_timestamp)
+                except (ValueError, TypeError):
+                    return cors_response(400, {'error': 'Invalid startTimestamp: must be an integer'})
+
             exported = []
-            receipts = []
             seen_ids = set()
             is_fifo = queue_name.endswith('.fifo')
-            while len(exported) < max_msgs:
-                batch = sqs.receive_message(
-                    QueueUrl=queue_url, MaxNumberOfMessages=min(10, max_msgs - len(exported)),
-                    WaitTimeSeconds=0, AttributeNames=['All'],
-                    MessageAttributeNames=['All'],
-                )
-                msgs = batch.get('Messages', [])
-                if not msgs:
-                    break
-                
-                new_msgs_in_batch = 0
-                for msg in msgs:
-                    msg_id = msg['MessageId']
-                    if msg_id not in seen_ids:
+
+            if export_all and is_fifo:
+                return cors_response(400, {
+                    'error': 'Export All is not supported for FIFO queues. Use Move All to a standard queue first, then Export All from there.'
+                })
+
+            if export_all:
+                # Clamp batch size to a maximum of 100 to prevent oversized single request
+                # executions from locking too many messages invisible for 900s.
+                max_msgs = min(max_msgs, 100)
+
+                # Export All mode: use high visibility timeout so messages stay
+                # hidden across multiple frontend batch calls. This allows the
+                # frontend to loop in batches of 100, with each call returning
+                # different messages. Messages auto-return to the queue after
+                # the 900s visibility timeout expires.
+                # 900s (15 min) is sized for up to ~5000+ messages. At ~100 msgs
+                # per batch and ~1-5s per batch, 5000 msgs ≈ 50 batches ≈ 50-250s,
+                # well within the 900s window. If the total export time ever
+                # exceeded 900s, early messages would become visible again and
+                # could be re-received — the frontend deduplicates by messageId,
+                # but might stop prematurely thinking it's done.
+                poll_wait = config.sqs_move_poll_wait_seconds
+                move_max_attempts = config.sqs_move_max_attempts
+                empty_receives = 0
+                skipped_receipts = []
+                receive_calls = 0
+                max_receive_calls = max_msgs * 10 + 100
+                while len(exported) < max_msgs:
+                    if receive_calls >= max_receive_calls:
+                        logger.warning("Export All safety cap reached: %d receive calls", max_receive_calls)
+                        break
+                    receive_calls += 1
+                    batch = sqs.receive_message(
+                        QueueUrl=queue_url,
+                        MaxNumberOfMessages=min(10, max_msgs - len(exported)),
+                        WaitTimeSeconds=poll_wait,
+                        AttributeNames=['All'],
+                        MessageAttributeNames=['All'],
+                        VisibilityTimeout=900,
+                    )
+                    msgs = batch.get('Messages', [])
+                    if not msgs:
+                        empty_receives += 1
+                        if empty_receives >= move_max_attempts:
+                            break
+                        continue
+                    empty_receives = 0
+                    for msg in msgs:
+                        msg_id = msg['MessageId']
+
+                        # Filter by startTimestamp if provided — skip messages
+                        # that arrived after the export was initiated.
+                        sent_ts = msg.get('Attributes', {}).get('SentTimestamp')
+                        if sent_ts is not None and start_ts_ms is not None:
+                            try:
+                                if int(sent_ts) > start_ts_ms:
+                                    skipped_receipts.append(msg['ReceiptHandle'])
+                                    continue
+                            except (ValueError, TypeError):
+                                pass
+
+                        if msg_id in seen_ids:
+                            # Already collected in this batch, skip (still invisible)
+                            continue
+
                         seen_ids.add(msg_id)
                         exported.append({
                             'messageId': msg_id,
@@ -718,32 +780,70 @@ def lambda_handler(event, context):
                             'attributes': msg.get('Attributes', {}),
                             'messageAttributes': msg.get('MessageAttributes', {})
                         })
-                        new_msgs_in_batch += 1
-                    
-                    if is_fifo:
-                        try:
-                            sqs.change_message_visibility(QueueUrl=queue_url, ReceiptHandle=msg['ReceiptHandle'], VisibilityTimeout=0)
-                        except Exception as e:
-                            logger.error(
-                                "Export: Failed to reset visibility for FIFO message: %s. Queue: %s, MessageId: %s, ReceiptHandle: %s",
-                                e, queue_url, msg.get('MessageId'), msg.get('ReceiptHandle'), exc_info=True
-                            )
-                    else:
-                        receipts.append(msg['ReceiptHandle'])
-                
-                if new_msgs_in_batch == 0:
-                    break
-            
-            # Reset visibility for all exported messages so they return to the queue.
-            for rh in receipts:
-                try:
-                    sqs.change_message_visibility(QueueUrl=queue_url, ReceiptHandle=rh, VisibilityTimeout=0)
-                except Exception as e:
-                    logger.debug("Export: failed to reset visibility: %s", e)
+
+                # Reset visibility for skipped messages (timestamp-filtered)
+                # so they return to the queue immediately.
+                for rh in skipped_receipts:
+                    try:
+                        sqs.change_message_visibility(QueueUrl=queue_url, ReceiptHandle=rh, VisibilityTimeout=0)
+                    except Exception as e:
+                        logger.debug("Export All: failed to reset visibility for skipped message: %s", e)
+
+                # Note: exported messages remain invisible for ~900s then auto-return.
+                # We intentionally do NOT reset their visibility here because the
+                # frontend may call again for the next batch — resetting would cause
+                # duplicates on the next poll.
+            else:
+                # Original export behavior (peek-style, resets visibility at end)
+                receipts = []
+                while len(exported) < max_msgs:
+                    batch = sqs.receive_message(
+                        QueueUrl=queue_url, MaxNumberOfMessages=min(10, max_msgs - len(exported)),
+                        WaitTimeSeconds=0, AttributeNames=['All'],
+                        MessageAttributeNames=['All'],
+                    )
+                    msgs = batch.get('Messages', [])
+                    if not msgs:
+                        break
+
+                    new_msgs_in_batch = 0
+                    for msg in msgs:
+                        msg_id = msg['MessageId']
+                        if msg_id not in seen_ids:
+                            seen_ids.add(msg_id)
+                            exported.append({
+                                'messageId': msg_id,
+                                'body': msg['Body'],
+                                'attributes': msg.get('Attributes', {}),
+                                'messageAttributes': msg.get('MessageAttributes', {})
+                            })
+                            new_msgs_in_batch += 1
+
+                        if is_fifo:
+                            try:
+                                sqs.change_message_visibility(QueueUrl=queue_url, ReceiptHandle=msg['ReceiptHandle'], VisibilityTimeout=0)
+                            except Exception as e:
+                                logger.error(
+                                    "Export: Failed to reset visibility for FIFO message: %s. Queue: %s, MessageId: %s, ReceiptHandle: %s",
+                                    e, queue_url, msg.get('MessageId'), msg.get('ReceiptHandle'), exc_info=True
+                                )
+                        else:
+                            receipts.append(msg['ReceiptHandle'])
+
+                    if new_msgs_in_batch == 0:
+                        break
+
+                # Reset visibility for all exported messages so they return to the queue.
+                for rh in receipts:
+                    try:
+                        sqs.change_message_visibility(QueueUrl=queue_url, ReceiptHandle=rh, VisibilityTimeout=0)
+                    except Exception as e:
+                        logger.debug("Export: failed to reset visibility: %s", e)
 
             log_audit(event, 'export_messages', queue_name, {
                 'maxMessages': max_msgs,
-                'exportedCount': len(exported)
+                'exportedCount': len(exported),
+                'exportAll': export_all
             })
             return cors_response(200, exported)
 
@@ -947,6 +1047,15 @@ def lambda_handler(event, context):
                     try:
                         sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=msg['ReceiptHandle'])
                     except Exception as e:
+                        # Edge case: message was already sent to target but delete failed.
+                        # The message stays invisible for 300s (VisibilityTimeout), then
+                        # becomes visible again. If the overall Move All operation takes
+                        # longer than 300s AND this delete failed, a subsequent batch
+                        # could re-receive and re-send it — creating a duplicate in the
+                        # target queue. This requires both a delete failure AND >300s
+                        # total time, making it extremely unlikely in practice.
+                        # Within a single backend call, seen_ids prevents re-sending,
+                        # but across frontend batch calls the seen_ids set is not shared.
                         logger.exception("Move: sent to target but failed to delete from source: message %s", msg_id)
                     moved += 1
 

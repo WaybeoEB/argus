@@ -39,8 +39,8 @@ export const api = {
     request(`/queues/${name}/redrive`, { method: 'POST', body: JSON.stringify({ maxMessages, startTimestamp }) }),
   sendBatch: (name: string, messages: any[]) =>
     request(`/queues/${name}/messages/batch`, { method: 'POST', body: JSON.stringify({ messages }) }),
-  exportMessages: (name: string, maxMessages = 100) =>
-    request(`/queues/${name}/export`, { method: 'POST', body: JSON.stringify({ maxMessages }) }),
+  exportMessages: (name: string, maxMessages = 100, startTimestamp?: number, exportAll?: boolean) =>
+    request(`/queues/${name}/export`, { method: 'POST', body: JSON.stringify({ maxMessages, startTimestamp, exportAll }) }),
   importMessages: (name: string, messages: any[]) =>
     request(`/queues/${name}/import`, { method: 'POST', body: JSON.stringify({ messages }) }),
   moveMessages: (name: string, targetQueue: string, maxMessages = 100, messageId?: string, startTimestamp?: number) =>

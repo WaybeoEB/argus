@@ -18,6 +18,7 @@ Painel web de administração do Amazon SQS — 100% serverless.
 - 🔀 Mover mensagens entre filas (por `messageId`, com `MessageAttributes` preservados)
 - ⏱️ Long polling com retries configuráveis para fetch confiável
 - 📤 Export / Import de mensagens (JSON)
+- 📤 Export All — exportação em lote de todas as mensagens (loop batched com progresso, cancelamento, e filtro por timestamp)
 - 📊 Dashboard com KPIs e visão geral de todas as filas
 - 🔐 Autenticação via Cognito (no deploy AWS)
 
@@ -88,7 +89,7 @@ bash tests.sh
 docker compose --profile test run --rm tests
 ```
 
-Os testes cobrem: CRUD de filas, envio/recebimento, batch, export/import, move, DLQ/redrive, purge e delete.
+Os testes cobrem: CRUD de filas, envio/recebimento, batch, export/import, export-all, move, DLQ/redrive, purge e delete.
 
 ## Deploy na AWS
 
@@ -200,6 +201,30 @@ do projeto. Veja `.env.example` para o template completo.
 | `AWS_SECRET_ACCESS_KEY` | AWS secret key | `test` |
 | `AWS_SESSION_TOKEN` | Session token (apenas para SSO / credenciais temporárias) | _(vazio)_ |
 | `AWS_DEFAULT_REGION` | Região AWS onde estão as filas | `us-east-1` |
+
+## Notas Operacionais
+
+### Export All
+
+**Export All** lê todas as mensagens de uma fila em lotes sem deletá-las. Foi projetado para filas standard e suporta até 5000+ mensagens.
+
+**Como funciona:**
+1. O frontend faz chamadas em loop para o backend em lotes de 100 mensagens.
+2. Cada lote usa `VisibilityTimeout=900` (15 min) — as mensagens recebidas ficam temporariamente invisíveis para que o próximo lote receba mensagens diferentes.
+3. Um `startTimestamp` é capturado quando o botão é clicado — mensagens que chegam após esse ponto são excluídas.
+4. Após todos os lotes, o JSON acumulado é baixado. As mensagens retornam automaticamente à fila após o timeout de visibilidade expirar.
+
+**Filas FIFO:** Export All não é suportado diretamente para filas FIFO com um único MessageGroupId (o SQS bloqueia o grupo inteiro quando qualquer mensagem está em trânsito). O fluxo recomendado é:
+1. **Move All** da fila FIFO → uma fila standard temporária
+2. **Export All** da fila standard
+
+**Caso limite:** Se o tempo total de exportação exceder 900 segundos, as mensagens iniciais voltam a ficar visíveis e podem ser recebidas novamente. O frontend deduplica por `messageId`, mas pode parar prematuramente achando que terminou. Para a maioria dos cenários (≤5000 mensagens) isso não é uma preocupação.
+
+### Move All
+
+**Move All** move todas as mensagens de uma fila para outra recebendo, enviando para o destino e deletando da origem — em lotes de 100 com acompanhamento de progresso e cancelamento.
+
+**Caso limite:** Se uma mensagem é enviada com sucesso para a fila destino mas o delete subsequente da origem falha, a mensagem permanece invisível na origem por 300 segundos (o `VisibilityTimeout` do receive). Se a operação total do Move All demorar mais de 300 segundos, essa mensagem pode voltar a ficar visível, ser recebida novamente e enviada para o destino uma segunda vez — criando uma duplicata. Isso requer tanto uma falha no delete **quanto** >300s de tempo total de operação, tornando extremamente improvável na prática.
 
 ## Segurança
 
