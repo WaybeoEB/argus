@@ -714,6 +714,10 @@ def lambda_handler(event, context):
                 })
 
             if export_all:
+                # Clamp batch size to a maximum of 100 to prevent oversized single request
+                # executions from locking too many messages invisible for 900s.
+                max_msgs = min(max_msgs, 100)
+
                 # Export All mode: use high visibility timeout so messages stay
                 # hidden across multiple frontend batch calls. This allows the
                 # frontend to loop in batches of 100, with each call returning
