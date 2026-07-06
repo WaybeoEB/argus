@@ -65,6 +65,9 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const [viewMsgDetail, setViewMsgDetail] = useState<Message | null>(null)
   const [detailTab, setDetailTab] = useState<'body' | 'attributes' | 'details'>('body')
   const [copied, setCopied] = useState(false)
+  const [exportLoading, setExportLoading] = useState(false)
+  const [exportProgress, setExportProgress] = useState<{ exported: number; total: number } | null>(null)
+  const exportCancelRef = useRef(false)
 
   const showSuccess = (msg: string) => { setSuccess(msg); setTimeout(() => setSuccess(''), 4000) }
 
@@ -298,6 +301,70 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       URL.revokeObjectURL(url)
       showSuccess(`Exported ${data.length} message(s)`)
     } catch (e: any) { setError(e.message) }
+  }
+
+  const handleExportAll = async () => {
+    if (!selected) return
+    const isFifoQueue = selected.attributes.FifoQueue === 'true'
+    if (isFifoQueue) {
+      setError('Export All is not supported for FIFO queues — use Move All to a standard queue first, then Export All from there.')
+      return
+    }
+    setConfirmModal({
+      title: '📤 Export All Messages',
+      message: `This will export ALL messages from "${selected.name}" as a JSON file. Messages are read in batches — the queue is not modified. Messages may be temporarily invisible (up to 5 min) during export.`,
+      confirmText: 'Export All',
+      onConfirm: async () => {
+        setConfirmModal(null)
+        setExportLoading(true)
+        exportCancelRef.current = false
+        const startTimestamp = Date.now()
+        const estimatedTotal = parseInt(selected.attributes.ApproximateNumberOfMessages || '0', 10)
+        setExportProgress({ exported: 0, total: estimatedTotal })
+        try {
+          const allMessages: any[] = []
+          const seenIds = new Set<string>()
+          const maxBatches = 1000 // Safety cap: 1000 × 100 = 100k messages max
+          let batch = 0
+          while (batch < maxBatches) {
+            if (exportCancelRef.current) break
+            batch++
+            const data = await api.exportMessages(selected.name, 100, startTimestamp, true)
+            let newCount = 0
+            for (const msg of data) {
+              if (!seenIds.has(msg.messageId)) {
+                seenIds.add(msg.messageId)
+                allMessages.push(msg)
+                newCount++
+              }
+            }
+            setExportProgress({ exported: allMessages.length, total: estimatedTotal })
+            if (newCount === 0) break
+          }
+
+          // Download the accumulated JSON
+          if (allMessages.length > 0) {
+            const blob = new Blob([JSON.stringify(allMessages, null, 2)], { type: 'application/json' })
+            const url = URL.createObjectURL(blob)
+            const a = document.createElement('a')
+            a.href = url
+            a.download = `${selected.name}-export.json`
+            a.click()
+            URL.revokeObjectURL(url)
+          }
+
+          const cancelled = exportCancelRef.current
+          if (cancelled) {
+            showSuccess(`Export cancelled — ${allMessages.length} message(s) exported so far`)
+          } else if (batch >= maxBatches) {
+            setError(`Export stopped after ${maxBatches} batches — ${allMessages.length} exported so far. Run again to continue.`)
+          } else {
+            showSuccess(`Exported ${allMessages.length} message(s)`)
+          }
+        } catch (e: any) { setError(e.message) }
+        finally { setExportLoading(false); setExportProgress(null) }
+      },
+    })
   }
 
   const handleImport = async () => {
@@ -584,9 +651,42 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
             <section>
               <h3>📤 Export / Import</h3>
               <div className="btn-row">
-                <button className="btn primary" onClick={handleExport}>⬇ Export Messages (JSON)</button>
+                <button className="btn primary" onClick={handleExport}>⬇ Export (up to 100)</button>
+                <button className="btn warning" onClick={handleExportAll} disabled={exportLoading}>
+                  {exportLoading ? '⏳ Exporting…' : '⬇ Export All'}
+                </button>
                 <button className="btn primary" onClick={handleImport}>⬆ Import Messages (JSON)</button>
               </div>
+              {exportProgress && (
+                <div className="move-progress">
+                  <div
+                    className="progress-bar"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={exportProgress.total > 0 ? Math.min(100, Math.round((exportProgress.exported / exportProgress.total) * 100)) : undefined}
+                    aria-busy={exportProgress.total === 0 ? true : undefined}
+                    aria-labelledby="export-progress-text"
+                  >
+                    <div
+                      className="progress-fill"
+                      style={{ width: `${exportProgress.total > 0 ? Math.min(100, (exportProgress.exported / exportProgress.total) * 100) : 0}%` }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '10px' }}>
+                    <span className="progress-text" id="export-progress-text">
+                      {exportProgress.exported.toLocaleString()} / {exportProgress.total > 0 ? `~${exportProgress.total.toLocaleString()}` : '?'} messages
+                      {exportProgress.total > 0 && ` (${Math.min(100, Math.round((exportProgress.exported / exportProgress.total) * 100))}%)`}
+                    </span>
+                    <button
+                      className="btn primary small"
+                      onClick={() => { exportCancelRef.current = true }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
             </section>
 
             <section>
@@ -706,7 +806,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
                   </div>
                   {isFifo && messages.length < Number(selected.attributes.ApproximateNumberOfMessages || 0) && (
                     <p className="fifo-hint">
-                      ⚠️ Showing {messages.length} of ~{selected.attributes.ApproximateNumberOfMessages} — FIFO queues limit peek depth due to per-group in-flight constraints. Use <strong>Export</strong> to see all messages.
+                      ⚠️ Showing {messages.length} of ~{selected.attributes.ApproximateNumberOfMessages} — FIFO queues limit peek depth due to per-group in-flight constraints. Use <strong>Move All</strong> to a standard queue, then <strong>Export All</strong> from there.
                     </p>
                   )}
                 </>
