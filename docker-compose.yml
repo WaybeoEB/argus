@@ -54,6 +54,7 @@ services:
     image: python:3.12-alpine
     volumes:
       - ./tests.sh:/tests.sh:ro
+      - ./backend:/backend:ro
     entrypoint: ["sh", "-c", "apk add --no-cache curl bash > /dev/null 2>&1 && bash /tests.sh"]
     environment:
       - API_BASE=http://backend:3001

@@ -104,16 +104,24 @@ t "Export All returns all msgs"  "curl -sf -X POST $API/queues/t-export-all/expo
 # Verify messages are still in the queue after export (non-destructive — they auto-return after visibility timeout)
 sleep 1
 t "Messages still in queue after export all" "curl -sf '$API/queues?search=t-export-all' | python3 -c \"import sys,json;q=[x for x in json.load(sys.stdin)['queues'] if x['name']=='t-export-all'][0];count=int(q['attributes']['ApproximateNumberOfMessages'])+int(q['attributes']['ApproximateNumberOfMessagesNotVisible']);assert count>=15, f'expected >=15 total, got {count}'\""
+# Test startTimestamp filtering — use a separate queue to avoid visibility interference
+curl -sf -X POST "$API/queues" -H 'Content-Type: application/json' -d '{"name":"t-export-filter"}' > /dev/null 2>&1 || true
+for i in $(seq 1 5); do
+  curl -sf -X POST "$API/queues/t-export-filter/messages" -H 'Content-Type: application/json' -d "{\"messageBody\":\"filter-msg-$i\"}" > /dev/null 2>&1
+done
+sleep 2
 # Test startTimestamp filtering — use a timestamp in the past so all messages are skipped
-t "Export All with past timestamp" "curl -sf -X POST $API/queues/t-export-all/export -H 'Content-Type: application/json' -d '{\"maxMessages\":100,\"exportAll\":true,\"startTimestamp\":1000000000000}' | python3 -c 'import sys,json;msgs=json.load(sys.stdin);assert len(msgs)==0, f\"expected 0 with old timestamp, got {len(msgs)}\"'"
+t "Export All with past timestamp" "curl -sf -X POST $API/queues/t-export-filter/export -H 'Content-Type: application/json' -d '{\"maxMessages\":100,\"exportAll\":true,\"startTimestamp\":1000000000000}' | python3 -c 'import sys,json;msgs=json.load(sys.stdin);assert len(msgs)==0, f\"expected 0 with old timestamp, got {len(msgs)}\"'"
 # Test startTimestamp filtering — use a future timestamp so all messages are included
 FUTURE_TS=$(($(date +%s) * 1000 + 60000))
-t "Export All with future timestamp" "curl -sf -X POST $API/queues/t-export-all/export -H 'Content-Type: application/json' -d '{\"maxMessages\":100,\"exportAll\":true,\"startTimestamp\":'$FUTURE_TS'}' | python3 -c 'import sys,json;msgs=json.load(sys.stdin);assert len(msgs)>=15, f\"expected >=15 with future timestamp, got {len(msgs)}\"'"
+t "Export All with future timestamp" "curl -sf -X POST $API/queues/t-export-filter/export -H 'Content-Type: application/json' -d '{\"maxMessages\":100,\"exportAll\":true,\"startTimestamp\":'$FUTURE_TS'}' | python3 -c 'import sys,json;msgs=json.load(sys.stdin);assert len(msgs)>=5, f\"expected >=5 with future timestamp, got {len(msgs)}\"'"
 # Test that regular export (non-exportAll) still works
 t "Regular export still works"   "curl -sf -X POST $API/queues/t-export-all/export -H 'Content-Type: application/json' -d '{\"maxMessages\":10}' | python3 -c 'import sys,json;msgs=json.load(sys.stdin);assert isinstance(msgs, list)'"
 # Cleanup
 curl -sf -X POST "$API/queues/t-export-all/purge" -H 'Content-Type: application/json' -d '{}' > /dev/null 2>&1 || true
 curl -s -X DELETE "$API/queues/t-export-all" > /dev/null 2>&1 || true
+curl -s -X DELETE "$API/queues/t-export-filter" > /dev/null 2>&1 || true
+
 
 echo ""
 echo "--- Move Messages ---"
@@ -285,7 +293,7 @@ fi
 
 echo ""
 echo "--- Cleanup ---"
-for q in t-std t-fifo.fifo t-dlq t-src t-target t-peek t-peek-fifo.fifo t-attrs t-del t-export-all t-stg-test t-prod-test t-guest-test t-dlq-test t-regular-test t-sendlq t-sort-a t-sort-b; do
+for q in t-std t-fifo.fifo t-dlq t-src t-target t-peek t-peek-fifo.fifo t-attrs t-del t-export-all t-export-filter t-stg-test t-prod-test t-guest-test t-dlq-test t-regular-test t-sendlq t-sort-a t-sort-b; do
   curl -s -X DELETE "$API/queues/$q" > /dev/null 2>&1 || true
 done
 echo "  🧹 Test queues cleaned up"
