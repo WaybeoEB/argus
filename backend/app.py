@@ -708,6 +708,11 @@ def lambda_handler(event, context):
             seen_ids = set()
             is_fifo = queue_name.endswith('.fifo')
 
+            if export_all and is_fifo:
+                return cors_response(400, {
+                    'error': 'Export All is not supported for FIFO queues. Use Move All to a standard queue first, then Export All from there.'
+                })
+
             if export_all:
                 # Export All mode: use high visibility timeout so messages stay
                 # hidden across multiple frontend batch calls. This allows the
