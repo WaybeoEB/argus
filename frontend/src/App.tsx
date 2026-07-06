@@ -312,7 +312,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     }
     setConfirmModal({
       title: '📤 Export All Messages',
-      message: `This will export ALL messages from "${selected.name}" as a JSON file. Messages are read in batches — the queue is not modified. Messages may be temporarily invisible (up to 5 min) during export.`,
+      message: `This will export ALL messages from "${selected.name}" as a JSON file. Messages are read in batches — the queue is not modified. Messages may be temporarily invisible (up to 15 min) during export.`,
       confirmText: 'Export All',
       onConfirm: async () => {
         setConfirmModal(null)

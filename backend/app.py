@@ -713,7 +713,13 @@ def lambda_handler(event, context):
                 # hidden across multiple frontend batch calls. This allows the
                 # frontend to loop in batches of 100, with each call returning
                 # different messages. Messages auto-return to the queue after
-                # the 300s visibility timeout expires.
+                # the 900s visibility timeout expires.
+                # 900s (15 min) is sized for up to ~5000+ messages. At ~100 msgs
+                # per batch and ~1-5s per batch, 5000 msgs ≈ 50 batches ≈ 50-250s,
+                # well within the 900s window. If the total export time ever
+                # exceeded 900s, early messages would become visible again and
+                # could be re-received — the frontend deduplicates by messageId,
+                # but might stop prematurely thinking it's done.
                 poll_wait = config.sqs_move_poll_wait_seconds
                 move_max_attempts = config.sqs_move_max_attempts
                 empty_receives = 0
@@ -731,7 +737,7 @@ def lambda_handler(event, context):
                         WaitTimeSeconds=poll_wait,
                         AttributeNames=['All'],
                         MessageAttributeNames=['All'],
-                        VisibilityTimeout=300,
+                        VisibilityTimeout=900,
                     )
                     msgs = batch.get('Messages', [])
                     if not msgs:
@@ -774,7 +780,7 @@ def lambda_handler(event, context):
                     except Exception as e:
                         logger.debug("Export All: failed to reset visibility for skipped message: %s", e)
 
-                # Note: exported messages remain invisible for ~300s then auto-return.
+                # Note: exported messages remain invisible for ~900s then auto-return.
                 # We intentionally do NOT reset their visibility here because the
                 # frontend may call again for the next batch — resetting would cause
                 # duplicates on the next poll.
@@ -1032,6 +1038,15 @@ def lambda_handler(event, context):
                     try:
                         sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=msg['ReceiptHandle'])
                     except Exception as e:
+                        # Edge case: message was already sent to target but delete failed.
+                        # The message stays invisible for 300s (VisibilityTimeout), then
+                        # becomes visible again. If the overall Move All operation takes
+                        # longer than 300s AND this delete failed, a subsequent batch
+                        # could re-receive and re-send it — creating a duplicate in the
+                        # target queue. This requires both a delete failure AND >300s
+                        # total time, making it extremely unlikely in practice.
+                        # Within a single backend call, seen_ids prevents re-sending,
+                        # but across frontend batch calls the seen_ids set is not shared.
                         logger.exception("Move: sent to target but failed to delete from source: message %s", msg_id)
                     moved += 1
 

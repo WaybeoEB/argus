@@ -18,6 +18,7 @@ Web administration panel for Amazon SQS — 100% serverless.
 - 🔀 Move messages between queues (by `messageId`, with `MessageAttributes` preserved)
 - ⏱️ Long polling with configurable retries for reliable message fetching
 - 📤 Export / Import messages (JSON)
+- 📤 Export All — batch export of all messages (batched loop with progress, cancellation, and timestamp cutoff)
 - 📊 Dashboard with KPIs and overview of all queues
 - 🔐 Cognito authentication (on AWS deploy)
 
@@ -89,7 +90,7 @@ bash tests.sh
 docker compose --profile test run --rm tests
 ```
 
-Tests cover: queue CRUD, send/receive, batch, export/import, move, DLQ/redrive, purge and delete.
+Tests cover: queue CRUD, send/receive, batch, export/import, export-all, move, DLQ/redrive, purge and delete.
 
 ## Deploy to AWS
 
@@ -201,6 +202,30 @@ See `.env.example` for the full template.
 | `AWS_SECRET_ACCESS_KEY` | AWS secret key | `test` |
 | `AWS_SESSION_TOKEN` | Session token (only for SSO / temporary credentials) | _(empty)_ |
 | `AWS_DEFAULT_REGION` | AWS region where the queues live | `us-east-1` |
+
+## Operational Notes
+
+### Export All
+
+**Export All** reads all messages from a queue in batches without deleting them. It is designed for standard queues and supports up to 5000+ messages.
+
+**How it works:**
+1. The frontend loops calling the backend in batches of 100 messages.
+2. Each batch uses `VisibilityTimeout=900` (15 min) — received messages become temporarily invisible so the next batch receives different messages.
+3. A `startTimestamp` is captured when the button is clicked — messages arriving after that point are excluded.
+4. After all batches complete, the accumulated JSON is downloaded. Messages auto-return to the queue after the visibility timeout expires.
+
+**FIFO queues:** Export All is not directly supported for FIFO queues with a single MessageGroupId (SQS locks the entire group when any message is in-flight). The recommended workflow is:
+1. **Move All** from FIFO → a temporary standard queue
+2. **Export All** from the standard queue
+
+**Edge case:** If the total export time exceeds 900 seconds, early messages become visible again and could be re-received. The frontend deduplicates by `messageId`, but might stop prematurely thinking it's done. For most workloads (≤5000 messages) this is not a concern.
+
+### Move All
+
+**Move All** moves all messages from one queue to another by receiving, sending to the target, and deleting from the source — in batches of 100 with progress tracking and cancellation.
+
+**Edge case:** If a message is successfully sent to the target queue but the subsequent delete from the source fails, the message remains invisible in the source for 300 seconds (the receive `VisibilityTimeout`). If the overall Move All operation takes longer than 300 seconds, that message could become visible again, be re-received, and sent to the target a second time — creating a duplicate. This requires both a delete failure **and** >300s total operation time, making it extremely unlikely in practice.
 
 ## Security
 
