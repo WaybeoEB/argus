@@ -116,7 +116,9 @@ t "Export All with past timestamp" "curl -sf -X POST $API/queues/t-export-filter
 FUTURE_TS=$(($(date +%s) * 1000 + 60000))
 t "Export All with future timestamp" "curl -sf -X POST $API/queues/t-export-filter/export -H 'Content-Type: application/json' -d '{\"maxMessages\":100,\"exportAll\":true,\"startTimestamp\":'$FUTURE_TS'}' | python3 -c 'import sys,json;msgs=json.load(sys.stdin);assert len(msgs)>=5, f\"expected >=5 with future timestamp, got {len(msgs)}\"'"
 # Test that regular export (non-exportAll) still works
-t "Regular export still works"   "curl -sf -X POST $API/queues/t-export-all/export -H 'Content-Type: application/json' -d '{\"maxMessages\":10}' | python3 -c 'import sys,json;msgs=json.load(sys.stdin);assert isinstance(msgs, list)'"
+curl -sf -X POST "$API/queues/t-export-all/messages" -H 'Content-Type: application/json' -d '{"messageBody":"regular-msg"}' > /dev/null 2>&1
+sleep 1
+t "Regular export still works"   "curl -sf -X POST $API/queues/t-export-all/export -H 'Content-Type: application/json' -d '{\"maxMessages\":10}' | python3 -c 'import sys,json;msgs=json.load(sys.stdin);assert len(msgs)>=1, f\"expected >=1, got {len(msgs)}\"'"
 # Cleanup
 curl -sf -X POST "$API/queues/t-export-all/purge" -H 'Content-Type: application/json' -d '{}' > /dev/null 2>&1 || true
 curl -s -X DELETE "$API/queues/t-export-all" > /dev/null 2>&1 || true
