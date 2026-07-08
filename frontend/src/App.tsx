@@ -42,7 +42,15 @@ type SortDir = 'asc' | 'desc'
 export default function App({ onLogout }: { onLogout?: () => void }) {
   const [view, setView] = useState<View>('dashboard')
   const [queues, setQueues] = useState<Queue[]>([])
+  // Dashboard state to preserve filters/sorting when navigating
+  const [dashPage, setDashPage] = useState(1)
+  const [dashSearch, setDashSearch] = useState('')
+  const [dashStagingFilter, setDashStagingFilter] = useState('all')
+  const [dashDlqFilter, setDashDlqFilter] = useState('all')
+  const [dashSortField, setDashSortField] = useState<'name' | 'available' | 'inflight'>('name')
+  const [dashSortDir, setDashSortDir] = useState<'asc' | 'desc'>('asc')
   const [selected, setSelected] = useState<Queue | null>(null)
+  const currentQueue = selected ? (queues.find(q => q.name === selected.name) || selected) : null
   const [messages, setMessages] = useState<Message[]>([])
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
@@ -71,16 +79,30 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
 
   const showSuccess = (msg: string) => { setSuccess(msg); setTimeout(() => setSuccess(''), 4000) }
 
+  const queuesLoadingRef = useRef(false)
   const loadQueues = useCallback(async () => {
+    if (queuesLoadingRef.current) return
+    queuesLoadingRef.current = true
     try {
       const data = await api.listQueues(1, 1000)
       setQueues(data.queues); setError('')
     } catch (e: any) {
       setError(e.message)
+    } finally {
+      queuesLoadingRef.current = false
     }
   }, [])
 
   useEffect(() => { loadQueues() }, [loadQueues])
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (view !== 'dashboard') {
+        loadQueues()
+      }
+    }, 15000)
+    return () => clearInterval(id)
+  }, [loadQueues, view])
 
   const selectQueue = (q: Queue) => {
     setSelected(q); setMessages([]); setView('queue'); setFilterText('')
@@ -304,8 +326,8 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   }
 
   const handleExportAll = async () => {
-    if (!selected) return
-    const isFifoQueue = selected.attributes.FifoQueue === 'true'
+    if (!selected || !currentQueue) return
+    const isFifoQueue = currentQueue.attributes.FifoQueue === 'true'
     if (isFifoQueue) {
       setError('Export All is not supported for FIFO queues — use Move All to a standard queue first, then Export All from there.')
       return
@@ -319,7 +341,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         setExportLoading(true)
         exportCancelRef.current = false
         const startTimestamp = Date.now()
-        const estimatedTotal = parseInt(selected.attributes.ApproximateNumberOfMessages || '0', 10)
+        const estimatedTotal = parseInt(currentQueue.attributes.ApproximateNumberOfMessages || '0', 10)
         setExportProgress({ exported: 0, total: estimatedTotal })
         try {
           const allMessages: any[] = []
@@ -389,7 +411,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const moveCancelRef = useRef(false)
 
   const handleMove = async () => {
-    if (!selected || !moveTarget) return
+    if (!selected || !moveTarget || !currentQueue) return
     setConfirmModal({
       title: '🔀 Move Messages',
       message: `This will move ALL messages from "${selected.name}" to "${moveTarget}". Messages are processed in batches — there is no upper limit.`,
@@ -400,7 +422,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         setMoveLoading(true)
         moveCancelRef.current = false
         const startTimestamp = Date.now()
-        const estimatedTotal = parseInt(selected.attributes.ApproximateNumberOfMessages || '0', 10)
+        const estimatedTotal = parseInt(currentQueue.attributes.ApproximateNumberOfMessages || '0', 10)
         setMoveProgress({ moved: 0, failed: 0, total: estimatedTotal })
         try {
           let totalMoved = 0
@@ -476,7 +498,9 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       <aside className="sidebar">
         <h2>SQS Admin</h2>
         <button className={`btn sidebar-nav ${view === 'dashboard' ? 'active-nav' : ''}`}
-          onClick={() => { setView('dashboard'); setSelected(null) }}>📊 Dashboard</button>
+          onClick={() => { setView('dashboard'); setSelected(null) }}>
+          {view === 'dashboard' ? '📊 Dashboard' : '← Back to Dashboard'}
+        </button>
         <button className="btn sidebar-nav" onClick={openCreateModal}>➕ Create Queue</button>
         <ul className="queue-list">
           {queues.map(q => (
@@ -577,13 +601,44 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         {success && <div className="success">{success}</div>}
 
         {view === 'dashboard' ? (
-          <Dashboard onSelectQueue={selectQueue} onCreateQueue={openCreateModal} />
-        ) : !selected ? (
+          <Dashboard
+            onSelectQueue={selectQueue}
+            onCreateQueue={openCreateModal}
+            onRefresh={loadQueues}
+            page={dashPage}
+            setPage={setDashPage}
+            search={dashSearch}
+            setSearch={setDashSearch}
+            stagingFilter={dashStagingFilter}
+            setStagingFilter={setDashStagingFilter}
+            dlqFilter={dashDlqFilter}
+            setDlqFilter={setDashDlqFilter}
+            sortField={dashSortField}
+            setSortField={setDashSortField}
+            sortDir={dashSortDir}
+            setSortDir={setDashSortDir}
+          />
+        ) : !selected || !currentQueue ? (
           <div className="empty">Select a queue or create one to get started.</div>
         ) : (
           <>
-            <h2>{selected.name}</h2>
-            <p className="queue-url">{selected.url}</p>
+            <h2>{currentQueue.name}</h2>
+            <p className="queue-url">{currentQueue.url}</p>
+
+            <div className="kpi-grid" style={{ marginBottom: 24, maxWidth: '600px' }}>
+              <div className="kpi highlight-blue">
+                <span className="kpi-value">{currentQueue.attributes.ApproximateNumberOfMessages || 0}</span>
+                <span className="kpi-label">Available</span>
+              </div>
+              <div className="kpi highlight-orange">
+                <span className="kpi-value">{currentQueue.attributes.ApproximateNumberOfMessagesNotVisible || 0}</span>
+                <span className="kpi-label">In Flight</span>
+              </div>
+              <div className="kpi highlight-yellow">
+                <span className="kpi-value">{currentQueue.attributes.ApproximateNumberOfMessagesDelayed || 0}</span>
+                <span className="kpi-label">Delayed</span>
+              </div>
+            </div>
 
             {selected.isDeadLetterQueue && (
               <section className="redrive-section">
@@ -804,9 +859,9 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
                       </tbody>
                     </table>
                   </div>
-                  {isFifo && messages.length < Number(selected.attributes.ApproximateNumberOfMessages || 0) && (
+                  {isFifo && messages.length < Number(currentQueue.attributes.ApproximateNumberOfMessages || 0) && (
                     <p className="fifo-hint">
-                      ⚠️ Showing {messages.length} of ~{selected.attributes.ApproximateNumberOfMessages} — FIFO queues limit peek depth due to per-group in-flight constraints. Use <strong>Move All</strong> to a standard queue, then <strong>Export All</strong> from there.
+                      ⚠️ Showing {messages.length} of ~{currentQueue.attributes.ApproximateNumberOfMessages} — FIFO queues limit peek depth due to per-group in-flight constraints. Use <strong>Move All</strong> to a standard queue, then <strong>Export All</strong> from there.
                     </p>
                   )}
                 </>

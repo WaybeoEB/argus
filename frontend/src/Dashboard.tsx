@@ -12,15 +12,43 @@ interface Queue {
 
 const PAGE_SIZE = 20
 
-export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQueue: (q: Queue) => void, onCreateQueue?: () => void }) {
+interface DashboardProps {
+  onSelectQueue: (q: Queue) => void
+  onCreateQueue?: () => void
+  onRefresh?: () => void
+  page: number
+  setPage: (p: number) => void
+  search: string
+  setSearch: (s: string) => void
+  stagingFilter: string
+  setStagingFilter: (sf: string) => void
+  dlqFilter: string
+  setDlqFilter: (df: string) => void
+  sortField: 'name' | 'available' | 'inflight'
+  setSortField: (sf: 'name' | 'available' | 'inflight') => void
+  sortDir: 'asc' | 'desc'
+  setSortDir: (sd: 'asc' | 'desc') => void
+}
+
+export default function Dashboard({
+  onSelectQueue,
+  onCreateQueue,
+  onRefresh,
+  page,
+  setPage,
+  search,
+  setSearch,
+  stagingFilter,
+  setStagingFilter,
+  dlqFilter,
+  setDlqFilter,
+  sortField,
+  setSortField,
+  sortDir,
+  setSortDir,
+}: DashboardProps) {
   const [queues, setQueues] = useState<Queue[]>([])
   const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
-  const [search, setSearch] = useState('')
-  const [stagingFilter, setStagingFilter] = useState('all')
-  const [dlqFilter, setDlqFilter] = useState('all')
-  const [sortField, setSortField] = useState<'name' | 'available' | 'inflight'>('name')
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [dlqLoading, setDlqLoading] = useState<Record<string, boolean>>({})
@@ -69,15 +97,29 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
     }
   }, [page, search, stagingFilter, dlqFilter, sortField, sortDir])
 
+  const loadRef = useRef(load)
+  const loadingRef = useRef(loading)
+  const onRefreshRef = useRef(onRefresh)
+
+  useEffect(() => {
+    loadRef.current = load
+    loadingRef.current = loading
+    onRefreshRef.current = onRefresh
+  })
+
   useEffect(() => { load() }, [load])
+
   useEffect(() => {
     const id = setInterval(() => {
-      if (!loading) {
-        load()
+      if (!loadingRef.current) {
+        loadRef.current()
+        if (onRefreshRef.current) {
+          onRefreshRef.current()
+        }
       }
     }, 15000)
     return () => clearInterval(id)
-  }, [load, loading])
+  }, [])
   useEffect(() => {
     return () => {
       if (abortControllerRef.current) {
@@ -104,6 +146,12 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
   }
   const sortIndicator = (field: 'name' | 'available' | 'inflight') => sortField === field ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
   const goPage = (p: number) => { setPage(p); }
+  const handleManualRefresh = () => {
+    load()
+    if (onRefresh) {
+      onRefresh()
+    }
+  }
 
   const totalMsgs = queues.reduce((s, q) => s + Number(q.attributes.ApproximateNumberOfMessages || 0), 0)
   const totalInFlight = queues.reduce((s, q) => s + Number(q.attributes.ApproximateNumberOfMessagesNotVisible || 0), 0)
@@ -130,7 +178,7 @@ export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQu
           </select>
           <input className="dash-search" value={search} onChange={e => handleSearch(e.target.value)}
             placeholder="🔍 Search queues..." />
-          <button className="btn" onClick={() => load()} disabled={loading}>{loading ? '...' : '↻ Refresh'}</button>
+          <button className="btn" onClick={handleManualRefresh} disabled={loading}>{loading ? '...' : '↻ Refresh'}</button>
         </div>
       </div>
       {error && <div className="error">{error}</div>}
