@@ -12,15 +12,41 @@ interface Queue {
 
 const PAGE_SIZE = 20
 
-export default function Dashboard({ onSelectQueue, onCreateQueue }: { onSelectQueue: (q: Queue) => void, onCreateQueue?: () => void }) {
+interface DashboardProps {
+  onSelectQueue: (q: Queue) => void
+  onCreateQueue?: () => void
+  page: number
+  setPage: (p: number) => void
+  search: string
+  setSearch: (s: string) => void
+  stagingFilter: string
+  setStagingFilter: (sf: string) => void
+  dlqFilter: string
+  setDlqFilter: (df: string) => void
+  sortField: 'name' | 'available' | 'inflight'
+  setSortField: (sf: 'name' | 'available' | 'inflight') => void
+  sortDir: 'asc' | 'desc'
+  setSortDir: (sd: 'asc' | 'desc') => void
+}
+
+export default function Dashboard({
+  onSelectQueue,
+  onCreateQueue,
+  page,
+  setPage,
+  search,
+  setSearch,
+  stagingFilter,
+  setStagingFilter,
+  dlqFilter,
+  setDlqFilter,
+  sortField,
+  setSortField,
+  sortDir,
+  setSortDir,
+}: DashboardProps) {
   const [queues, setQueues] = useState<Queue[]>([])
   const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
-  const [search, setSearch] = useState('')
-  const [stagingFilter, setStagingFilter] = useState('all')
-  const [dlqFilter, setDlqFilter] = useState('all')
-  const [sortField, setSortField] = useState<'name' | 'available' | 'inflight'>('name')
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [dlqLoading, setDlqLoading] = useState<Record<string, boolean>>({})

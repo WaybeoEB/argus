@@ -6,8 +6,9 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; b
 /* Sidebar */
 .sidebar { width: 300px; background: #1a1a2e; color: #e0e0e0; padding: 16px; overflow-y: auto; flex-shrink: 0; }
 .sidebar h2 { font-size: 18px; margin-bottom: 12px; color: #fff; }
-.sidebar-nav { width: 100%; margin-bottom: 12px; text-align: left; background: #16213e; color: #e0e0e0; }
-.sidebar-nav.active-nav { background: #0f3460; color: #fff; }
+.sidebar .btn { color: #333; }
+.sidebar .sidebar-nav { width: 100%; margin-bottom: 12px; text-align: left; background: #16213e; color: #e0e0e0; }
+.sidebar .sidebar-nav.active-nav { background: #0f3460; color: #fff; }
 .create-form { display: flex; gap: 6px; margin-bottom: 12px; }
 .create-form input { flex: 1; padding: 6px 8px; border: 1px solid #444; border-radius: 4px; background: #16213e; color: #fff; font-size: 13px; }
 .queue-list { list-style: none; }

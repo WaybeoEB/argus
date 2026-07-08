@@ -42,6 +42,13 @@ type SortDir = 'asc' | 'desc'
 export default function App({ onLogout }: { onLogout?: () => void }) {
   const [view, setView] = useState<View>('dashboard')
   const [queues, setQueues] = useState<Queue[]>([])
+  // Dashboard state to preserve filters/sorting when navigating
+  const [dashPage, setDashPage] = useState(1)
+  const [dashSearch, setDashSearch] = useState('')
+  const [dashStagingFilter, setDashStagingFilter] = useState('all')
+  const [dashDlqFilter, setDashDlqFilter] = useState('all')
+  const [dashSortField, setDashSortField] = useState<'name' | 'available' | 'inflight'>('name')
+  const [dashSortDir, setDashSortDir] = useState<'asc' | 'desc'>('asc')
   const [selected, setSelected] = useState<Queue | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [error, setError] = useState('')
@@ -476,7 +483,9 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       <aside className="sidebar">
         <h2>SQS Admin</h2>
         <button className={`btn sidebar-nav ${view === 'dashboard' ? 'active-nav' : ''}`}
-          onClick={() => { setView('dashboard'); setSelected(null) }}>📊 Dashboard</button>
+          onClick={() => { setView('dashboard'); setSelected(null) }}>
+          {view === 'dashboard' ? '📊 Dashboard' : '← Back to Dashboard'}
+        </button>
         <button className="btn sidebar-nav" onClick={openCreateModal}>➕ Create Queue</button>
         <ul className="queue-list">
           {queues.map(q => (
@@ -577,7 +586,22 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         {success && <div className="success">{success}</div>}
 
         {view === 'dashboard' ? (
-          <Dashboard onSelectQueue={selectQueue} onCreateQueue={openCreateModal} />
+          <Dashboard
+            onSelectQueue={selectQueue}
+            onCreateQueue={openCreateModal}
+            page={dashPage}
+            setPage={setDashPage}
+            search={dashSearch}
+            setSearch={setDashSearch}
+            stagingFilter={dashStagingFilter}
+            setStagingFilter={setDashStagingFilter}
+            dlqFilter={dashDlqFilter}
+            setDlqFilter={setDashDlqFilter}
+            sortField={dashSortField}
+            setSortField={setDashSortField}
+            sortDir={dashSortDir}
+            setSortDir={setDashSortDir}
+          />
         ) : !selected ? (
           <div className="empty">Select a queue or create one to get started.</div>
         ) : (
