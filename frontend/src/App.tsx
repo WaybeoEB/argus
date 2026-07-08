@@ -50,6 +50,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const [dashSortField, setDashSortField] = useState<'name' | 'available' | 'inflight'>('name')
   const [dashSortDir, setDashSortDir] = useState<'asc' | 'desc'>('asc')
   const [selected, setSelected] = useState<Queue | null>(null)
+  const currentQueue = selected ? (queues.find(q => q.name === selected.name) || selected) : null
   const [messages, setMessages] = useState<Message[]>([])
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
@@ -88,6 +89,13 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   }, [])
 
   useEffect(() => { loadQueues() }, [loadQueues])
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      loadQueues()
+    }, 15000)
+    return () => clearInterval(id)
+  }, [loadQueues])
 
   const selectQueue = (q: Queue) => {
     setSelected(q); setMessages([]); setView('queue'); setFilterText('')
@@ -589,6 +597,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
           <Dashboard
             onSelectQueue={selectQueue}
             onCreateQueue={openCreateModal}
+            onRefresh={loadQueues}
             page={dashPage}
             setPage={setDashPage}
             search={dashSearch}
@@ -602,12 +611,27 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
             sortDir={dashSortDir}
             setSortDir={setDashSortDir}
           />
-        ) : !selected ? (
+        ) : !selected || !currentQueue ? (
           <div className="empty">Select a queue or create one to get started.</div>
         ) : (
           <>
-            <h2>{selected.name}</h2>
-            <p className="queue-url">{selected.url}</p>
+            <h2>{currentQueue.name}</h2>
+            <p className="queue-url">{currentQueue.url}</p>
+
+            <div className="kpi-grid" style={{ marginBottom: 24, maxWidth: '600px' }}>
+              <div className="kpi highlight-blue">
+                <span className="kpi-value">{currentQueue.attributes.ApproximateNumberOfMessages || 0}</span>
+                <span className="kpi-label">Available</span>
+              </div>
+              <div className="kpi highlight-orange">
+                <span className="kpi-value">{currentQueue.attributes.ApproximateNumberOfMessagesNotVisible || 0}</span>
+                <span className="kpi-label">In Flight</span>
+              </div>
+              <div className="kpi highlight-yellow">
+                <span className="kpi-value">{currentQueue.attributes.ApproximateNumberOfMessagesDelayed || 0}</span>
+                <span className="kpi-label">Delayed</span>
+              </div>
+            </div>
 
             {selected.isDeadLetterQueue && (
               <section className="redrive-section">

@@ -15,6 +15,7 @@ const PAGE_SIZE = 20
 interface DashboardProps {
   onSelectQueue: (q: Queue) => void
   onCreateQueue?: () => void
+  onRefresh?: () => void
   page: number
   setPage: (p: number) => void
   search: string
@@ -32,6 +33,7 @@ interface DashboardProps {
 export default function Dashboard({
   onSelectQueue,
   onCreateQueue,
+  onRefresh,
   page,
   setPage,
   search,
@@ -82,6 +84,9 @@ export default function Dashboard({
       const data = await api.listQueues(p, PAGE_SIZE, s, sf, df, sortF, sortD, controller.signal)
       if (abortControllerRef.current === controller) {
         setQueues(data.queues); setTotal(data.total); setError('')
+        if (onRefresh) {
+          onRefresh()
+        }
       }
     } catch (e: any) {
       if (e.name === 'AbortError' || e.message === 'canceled') return
@@ -93,7 +98,7 @@ export default function Dashboard({
         setLoading(false)
       }
     }
-  }, [page, search, stagingFilter, dlqFilter, sortField, sortDir])
+  }, [page, search, stagingFilter, dlqFilter, sortField, sortDir, onRefresh])
 
   useEffect(() => { load() }, [load])
   useEffect(() => {
