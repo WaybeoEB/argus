@@ -97,18 +97,29 @@ export default function Dashboard({
     }
   }, [page, search, stagingFilter, dlqFilter, sortField, sortDir])
 
+  const loadRef = useRef(load)
+  const loadingRef = useRef(loading)
+  const onRefreshRef = useRef(onRefresh)
+
+  useEffect(() => {
+    loadRef.current = load
+    loadingRef.current = loading
+    onRefreshRef.current = onRefresh
+  })
+
   useEffect(() => { load() }, [load])
+
   useEffect(() => {
     const id = setInterval(() => {
-      if (!loading) {
-        load()
-        if (onRefresh) {
-          onRefresh()
+      if (!loadingRef.current) {
+        loadRef.current()
+        if (onRefreshRef.current) {
+          onRefreshRef.current()
         }
       }
     }, 15000)
     return () => clearInterval(id)
-  }, [load, loading, onRefresh])
+  }, [])
   useEffect(() => {
     return () => {
       if (abortControllerRef.current) {
