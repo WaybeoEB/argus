@@ -79,12 +79,17 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
 
   const showSuccess = (msg: string) => { setSuccess(msg); setTimeout(() => setSuccess(''), 4000) }
 
+  const queuesLoadingRef = useRef(false)
   const loadQueues = useCallback(async () => {
+    if (queuesLoadingRef.current) return
+    queuesLoadingRef.current = true
     try {
       const data = await api.listQueues(1, 1000)
       setQueues(data.queues); setError('')
     } catch (e: any) {
       setError(e.message)
+    } finally {
+      queuesLoadingRef.current = false
     }
   }, [])
 
@@ -92,10 +97,12 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
 
   useEffect(() => {
     const id = setInterval(() => {
-      loadQueues()
+      if (view !== 'dashboard') {
+        loadQueues()
+      }
     }, 15000)
     return () => clearInterval(id)
-  }, [loadQueues])
+  }, [loadQueues, view])
 
   const selectQueue = (q: Queue) => {
     setSelected(q); setMessages([]); setView('queue'); setFilterText('')
@@ -319,8 +326,8 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   }
 
   const handleExportAll = async () => {
-    if (!selected) return
-    const isFifoQueue = selected.attributes.FifoQueue === 'true'
+    if (!selected || !currentQueue) return
+    const isFifoQueue = currentQueue.attributes.FifoQueue === 'true'
     if (isFifoQueue) {
       setError('Export All is not supported for FIFO queues — use Move All to a standard queue first, then Export All from there.')
       return
@@ -334,7 +341,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         setExportLoading(true)
         exportCancelRef.current = false
         const startTimestamp = Date.now()
-        const estimatedTotal = parseInt(selected.attributes.ApproximateNumberOfMessages || '0', 10)
+        const estimatedTotal = parseInt(currentQueue.attributes.ApproximateNumberOfMessages || '0', 10)
         setExportProgress({ exported: 0, total: estimatedTotal })
         try {
           const allMessages: any[] = []
@@ -404,7 +411,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const moveCancelRef = useRef(false)
 
   const handleMove = async () => {
-    if (!selected || !moveTarget) return
+    if (!selected || !moveTarget || !currentQueue) return
     setConfirmModal({
       title: '🔀 Move Messages',
       message: `This will move ALL messages from "${selected.name}" to "${moveTarget}". Messages are processed in batches — there is no upper limit.`,
@@ -415,7 +422,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         setMoveLoading(true)
         moveCancelRef.current = false
         const startTimestamp = Date.now()
-        const estimatedTotal = parseInt(selected.attributes.ApproximateNumberOfMessages || '0', 10)
+        const estimatedTotal = parseInt(currentQueue.attributes.ApproximateNumberOfMessages || '0', 10)
         setMoveProgress({ moved: 0, failed: 0, total: estimatedTotal })
         try {
           let totalMoved = 0
@@ -852,9 +859,9 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
                       </tbody>
                     </table>
                   </div>
-                  {isFifo && messages.length < Number(selected.attributes.ApproximateNumberOfMessages || 0) && (
+                  {isFifo && messages.length < Number(currentQueue.attributes.ApproximateNumberOfMessages || 0) && (
                     <p className="fifo-hint">
-                      ⚠️ Showing {messages.length} of ~{selected.attributes.ApproximateNumberOfMessages} — FIFO queues limit peek depth due to per-group in-flight constraints. Use <strong>Move All</strong> to a standard queue, then <strong>Export All</strong> from there.
+                      ⚠️ Showing {messages.length} of ~{currentQueue.attributes.ApproximateNumberOfMessages} — FIFO queues limit peek depth due to per-group in-flight constraints. Use <strong>Move All</strong> to a standard queue, then <strong>Export All</strong> from there.
                     </p>
                   )}
                 </>

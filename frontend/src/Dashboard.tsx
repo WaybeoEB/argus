@@ -84,9 +84,6 @@ export default function Dashboard({
       const data = await api.listQueues(p, PAGE_SIZE, s, sf, df, sortF, sortD, controller.signal)
       if (abortControllerRef.current === controller) {
         setQueues(data.queues); setTotal(data.total); setError('')
-        if (onRefresh) {
-          onRefresh()
-        }
       }
     } catch (e: any) {
       if (e.name === 'AbortError' || e.message === 'canceled') return
@@ -98,17 +95,20 @@ export default function Dashboard({
         setLoading(false)
       }
     }
-  }, [page, search, stagingFilter, dlqFilter, sortField, sortDir, onRefresh])
+  }, [page, search, stagingFilter, dlqFilter, sortField, sortDir])
 
   useEffect(() => { load() }, [load])
   useEffect(() => {
     const id = setInterval(() => {
       if (!loading) {
         load()
+        if (onRefresh) {
+          onRefresh()
+        }
       }
     }, 15000)
     return () => clearInterval(id)
-  }, [load, loading])
+  }, [load, loading, onRefresh])
   useEffect(() => {
     return () => {
       if (abortControllerRef.current) {
@@ -135,6 +135,12 @@ export default function Dashboard({
   }
   const sortIndicator = (field: 'name' | 'available' | 'inflight') => sortField === field ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
   const goPage = (p: number) => { setPage(p); }
+  const handleManualRefresh = () => {
+    load()
+    if (onRefresh) {
+      onRefresh()
+    }
+  }
 
   const totalMsgs = queues.reduce((s, q) => s + Number(q.attributes.ApproximateNumberOfMessages || 0), 0)
   const totalInFlight = queues.reduce((s, q) => s + Number(q.attributes.ApproximateNumberOfMessagesNotVisible || 0), 0)
@@ -161,7 +167,7 @@ export default function Dashboard({
           </select>
           <input className="dash-search" value={search} onChange={e => handleSearch(e.target.value)}
             placeholder="🔍 Search queues..." />
-          <button className="btn" onClick={() => load()} disabled={loading}>{loading ? '...' : '↻ Refresh'}</button>
+          <button className="btn" onClick={handleManualRefresh} disabled={loading}>{loading ? '...' : '↻ Refresh'}</button>
         </div>
       </div>
       {error && <div className="error">{error}</div>}
