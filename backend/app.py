@@ -177,7 +177,11 @@ def lambda_handler(event, context):
                 else:
                     def _fetch_queue_attrs(q):
                         try:
-                            q['attributes'] = sqs.get_queue_attributes(QueueUrl=q['url'], AttributeNames=attrs_to_get).get('Attributes', {})
+                            is_fifo = q['name'].endswith('.fifo')
+                            req_attrs = attrs_to_get if is_fifo else [a for a in attrs_to_get if a not in ('FifoQueue', 'ContentBasedDeduplication')]
+                            q['attributes'] = sqs.get_queue_attributes(QueueUrl=q['url'], AttributeNames=req_attrs).get('Attributes', {})
+                            if not is_fifo:
+                                q['attributes']['FifoQueue'] = 'false'
                         except Exception as e:
                             logger.warning("Failed to get attributes for sorting queue %s: %s", q['url'], e)
                             q['attributes'] = {}
@@ -213,11 +217,15 @@ def lambda_handler(event, context):
                     queues.append(q)
                 else:
                     try:
-                        attr = sqs.get_queue_attributes(QueueUrl=q['url'], AttributeNames=attrs_to_get).get('Attributes', {})
+                        is_fifo = q['name'].endswith('.fifo')
+                        req_attrs = attrs_to_get if is_fifo else [a for a in attrs_to_get if a not in ('FifoQueue', 'ContentBasedDeduplication')]
+                        attr = sqs.get_queue_attributes(QueueUrl=q['url'], AttributeNames=req_attrs).get('Attributes', {})
+                        if not is_fifo:
+                            attr['FifoQueue'] = 'false'
                     except Exception as e:
                         logger.warning(
                             "Failed to get queue attributes for %s (attrs=%s): %s",
-                            q['url'], attrs_to_get, e, exc_info=True,
+                            q['url'], req_attrs, e, exc_info=True,
                         )
                         attr = {}
                     queues.append({'name': q['name'], 'url': q['url'], 'attributes': attr})
@@ -559,11 +567,7 @@ def lambda_handler(event, context):
                 return cors_response(400, {'error': 'No source queue found for this DLQ'})
 
             # Check if source is FIFO
-            try:
-                source_attrs = sqs.get_queue_attributes(QueueUrl=source_url, AttributeNames=['FifoQueue']).get('Attributes', {})
-                is_fifo = source_attrs.get('FifoQueue') == 'true'
-            except Exception:
-                is_fifo = source_url.endswith('.fifo')
+            is_fifo = source_url.split('?')[0].rstrip('/').endswith('.fifo')
 
             moved = 0
             failed = 0
@@ -885,11 +889,7 @@ def lambda_handler(event, context):
                 return cors_response(400, {'error': 'targetQueue is required'})
             
             target_url = sqs.get_queue_url(QueueName=target_name)['QueueUrl']
-            try:
-                target_attrs = sqs.get_queue_attributes(QueueUrl=target_url, AttributeNames=['FifoQueue']).get('Attributes', {})
-                is_target_fifo = target_attrs.get('FifoQueue') == 'true'
-            except Exception:
-                is_target_fifo = target_name.endswith('.fifo')
+            is_target_fifo = target_name.endswith('.fifo')
 
             message_id = body.get('messageId')
             if message_id:
