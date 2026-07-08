@@ -48,7 +48,8 @@ t "Create standard queue"      "curl -sf -X POST $API/queues -H 'Content-Type: a
 t "Create FIFO queue"          "curl -sf -X POST $API/queues -H 'Content-Type: application/json' -d '{\"name\":\"t-fifo.fifo\"}' | grep -q queueUrl"
 t "List includes created"      "curl -sf $API/queues | grep -q t-std"
 t "Update attributes"          "curl -sf -X PUT $API/queues/t-std -H 'Content-Type: application/json' -d '{\"attributes\":{\"VisibilityTimeout\":\"60\"}}' | grep -q updated"
-t "Verify updated attrs"       "curl -sf $API/queues | python3 -c \"import sys,json;q=[x for x in json.load(sys.stdin)['queues'] if x['name']=='t-std'][0];assert q['attributes']['VisibilityTimeout']=='60'\""
+t "Verify updated attrs"       "curl -sf $API/queues | python3 -c \"import sys,json;q=[x for x in json.load(sys.stdin)['queues'] if x['name']=='t-std'][0];assert q['attributes']['VisibilityTimeout']=='60';assert q['attributes']['FifoQueue']=='false'\""
+t "Verify FIFO attributes"     "curl -sf $API/queues | python3 -c \"import sys,json;q=[x for x in json.load(sys.stdin)['queues'] if x['name']=='t-fifo.fifo'][0];assert q['attributes']['FifoQueue']=='true'\""
 
 echo ""
 echo "--- Send & Receive ---"
